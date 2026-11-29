@@ -138,6 +138,7 @@ final class Speaker {
     private static final int AI_PIECE_LENGTH = 1200;
     // OpenAI's voice keeps to the text best in shorter pieces.
     private static final int OPENAI_PIECE_LENGTH = 800;
+    private static final int QUICK_START_LENGTH = 200;   // a first piece longer than this is split
     private static final long REPEAT_PROBLEM_MS = 5 * 60_000L;
 
     static final AudioAttributes SPEECH = new AudioAttributes.Builder()
@@ -270,12 +271,24 @@ final class Speaker {
         phoneFinished();
     }
 
+    /**
+     * Gets the AI voice ready ahead of time, e.g. while a translation is being made, so reading it
+     * starts sooner. (For OpenAI's voice this opens the connection; it's kept open for a few minutes.)
+     */
+    void prepare(Options options) {
+        if (options.aiVoice && options.openAi && !options.openAiKey.isEmpty()
+                && (!options.openAiKey.equals(aiBlockedKey) || SystemClock.uptimeMillis() >= aiBlockedUntil)) {
+            OpenAiSpeech.warm(options);
+        }
+    }
+
     void shutdown() {
         waiting.clear();
         if (ai != null) {
             ai.close();
             ai = null;
         }
+        OpenAiSpeech.closeAll();
         aiActive = false;
         if (tts != null) {
             try {
@@ -355,6 +368,9 @@ final class Speaker {
         }
         aiOptions = options;
         List<String> pieces = aiPieces(text, options);
+        if (replace || !aiActive) {
+            pieces = quickStart(pieces);   // nothing is being read: start with a short piece
+        }
         ai.speak(pieces, options);
         if (!replace && ai.trimBacklog(MAX_AI_WAITING_CHARS, pieces.size()) > 0) {
             problem("Reading aloud fell behind the new lines, so some older ones were skipped.");
@@ -639,6 +655,34 @@ final class Speaker {
     /** Pieces for the AI voice: as few as possible, since each one is a separate request. */
     static List<String> aiPieces(String text, Options options) {
         return pieces(text, options != null && options.openAi ? OPENAI_PIECE_LENGTH : AI_PIECE_LENGTH);
+    }
+
+    /**
+     * When nothing is being read yet, a long first piece is split after its first sentence: a short
+     * piece is ready sooner, and the rest is made while it's read.
+     */
+    static List<String> quickStart(List<String> pieces) {
+        if (pieces.isEmpty() || pieces.get(0).length() <= QUICK_START_LENGTH) {
+            return pieces;
+        }
+        String first = pieces.get(0);
+        int cut = -1;
+        for (int i = 20; i < Math.min(first.length() - 20, QUICK_START_LENGTH); i++) {
+            char c = first.charAt(i);
+            if (c == '\n' || c == '。' || c == '！' || c == '？'
+                    || ((c == '.' || c == '!' || c == '?') && Character.isWhitespace(first.charAt(i + 1)))) {
+                cut = i + 1;
+                break;
+            }
+        }
+        if (cut < 0) {
+            return pieces;
+        }
+        List<String> result = new ArrayList<>();
+        result.add(first.substring(0, cut).trim());
+        result.add(first.substring(cut).trim());
+        result.addAll(pieces.subList(1, pieces.size()));
+        return result;
     }
 
     /** Splits long text into pieces the voice engine accepts, at line and sentence breaks where possible. */

@@ -778,6 +778,7 @@ public class TranslatorService extends Service {
         final Translation.Request request = new Translation.Request(settings.language, settings.showOriginal,
                 cardStatus(id), memory.copy(), null, null, null);
         request.reading = texts -> main.post(() -> showCardReading(id, texts));
+        warmVoice();
         final CountDownLatch previewDone = startPreview(shot, settings, request.reading);
         worker.execute(() -> {
             String text;
@@ -1029,6 +1030,8 @@ public class TranslatorService extends Service {
                 }
                 if (!on) {
                     stopSpeaking();
+                } else {
+                    warmVoice();
                 }
             }
         });
@@ -1196,6 +1199,7 @@ public class TranslatorService extends Service {
                 liveStatus(session), memory.copy(), session.lines.shownForAi(), null,
                 session.lines.waitForSentences ? session.lines.waitingLines() : null);
         request.reading = texts -> main.post(() -> showReading(session, texts));
+        warmVoice();
         worker.execute(() -> {
             List<Translation.Line> lines = null;
             TranslateException problem = null;
@@ -1375,6 +1379,7 @@ public class TranslatorService extends Service {
                 liveStatus(session), memory.copy(), session.lines.shownForAi(), session.lines.shownKeys(),
                 session.lines.waitForSentences ? session.lines.waitingLines() : null);
         request.reading = texts -> main.post(() -> showReading(session, texts));
+        warmVoice();
         final CountDownLatch previewDone = startPreview(shot, settings, request.reading);
         worker.execute(() -> {
             List<Translation.Line> lines = null;
@@ -2331,6 +2336,17 @@ public class TranslatorService extends Service {
             return;
         }
         speaker().speak(text, Speaker.Options.from(new Prefs(this), language), replace);
+    }
+
+    /**
+     * With reading aloud on, gets the natural voice ready while the translation is being made, so
+     * it starts speaking sooner once the translation arrives.
+     */
+    private void warmVoice() {
+        Prefs prefs = new Prefs(this);
+        if (prefs.readAloud()) {
+            speaker().prepare(Speaker.Options.from(prefs, prefs.language()));
+        }
     }
 
     private void stopSpeaking() {

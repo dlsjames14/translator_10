@@ -277,6 +277,15 @@ Translations can be read out loud, with one of three voices (choose under **Read
   reader, so it reads the translation word for word instead of answering it. If the key is wrong, the
   credit runs out or the internet drops, the app says so and the phone voice reads instead.
 
+  To start speaking quickly, the model is asked to think as little as possible before it speaks (it
+  only reads), the connection to OpenAI is kept open between lines (and closed after 4 minutes
+  without speech), and while a translation is still being made the app already opens the
+  connection, so the voice is ready when the translation arrives.
+
+Both natural voices: lines that come one after another play straight through without a pause, and
+when a long text is read (e.g. a whole card), the first sentence is sent on its own so it can be
+spoken while the rest is made.
+
 How to use it:
 
 - Tap **🔊** on a translation card to hear it (tap **⏹** to stop). In the Live panel, tap any line
@@ -356,8 +365,8 @@ arm64 code only.
 | `Prompts.java` | All instructions given to the AI, and the code that reads its answers. |
 | `LivePanel.java`, `SelectionView.java` | The Live panel and the drag-a-box layer. |
 | `Speaker.java` | Reads translations aloud: the phone voice (Android text-to-speech, voice picked from the language name) or the AI voice, with automatic fallback; turns other sound down while speaking. |
-| `AiVoice.java` | The natural AI voice: streams Gemini 3.8 TTS audio (or OpenAI's, below) and plays it as it arrives (style sent separately so it isn't read aloud); the next piece is generated while the current one plays. |
-| `OpenAiSpeech.java` | The OpenAI voice: one Realtime API WebSocket session per piece (`gpt-realtime-2.1-mini`, set up as a text-to-speech reader), streaming 24 kHz PCM audio back to `AiVoice`. |
+| `AiVoice.java` | The natural AI voice: streams Gemini 3.8 TTS audio (or OpenAI's, below) and plays it as it arrives (style sent separately so it isn't read aloud); the next piece is generated while the current one plays, into one audio output kept open while pieces follow each other. |
+| `OpenAiSpeech.java` | The OpenAI voice: Realtime API WebSocket sessions (`gpt-realtime-2.1-mini`, set up as a text-to-speech reader with minimal reasoning), kept open and reused between pieces (up to 2, closed after 4 idle minutes or 50 minutes of age) and opened ahead of time while translating; streams 24 kHz PCM audio back to `AiVoice`. |
 | `ScreenText.java` | Reads the text in a screenshot on the phone (ML Kit): for the on-device engine, and to show text in progress with Gemini and ChatGPT. |
 | `AudioListener.java`, `SpeechChunker.java`, `Wav.java` | Audio translation: records the phone's sound (playback capture) or the microphone, converts it to 16 kHz mono, and cuts it into clips of speech at the pauses. |
 | `LiveLines.java` | Live mode's list of what's shown, and of unfinished sentences waiting to end (whole sentences, not pieces). |

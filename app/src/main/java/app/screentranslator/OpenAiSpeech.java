@@ -9,8 +9,11 @@ import org.json.JSONObject;
 import java.io.IOException;
 import java.net.SocketTimeoutException;
 import java.net.UnknownHostException;
+import java.util.ArrayDeque;
 import java.util.Locale;
+import java.util.concurrent.Executors;
 import java.util.concurrent.LinkedBlockingQueue;
+import java.util.concurrent.ScheduledExecutorService;
 import java.util.concurrent.TimeUnit;
 
 import okhttp3.OkHttpClient;
@@ -26,6 +29,8 @@ import okhttp3.WebSocketListener;
  * is the replacement OpenAI names. The model is set up as a text-to-speech engine, and each text is
  * sent as a one-off request, so it reads the text instead of chatting about it. Audio arrives in
  * pieces and is handed over as it comes. Runs on a background thread.
+ * To start speaking sooner, the model is asked to think as little as possible (it only reads), and
+ * connections are kept open between readings and opened ahead of time (see {@link #warm}).
  */
 final class OpenAiSpeech {
 
@@ -88,20 +93,322 @@ final class OpenAiSpeech {
         if (options.openAiKey.isEmpty()) {
             throw new TranslateException("No OpenAI key.", true);
         }
-        final LinkedBlockingQueue<Object> events = new LinkedBlockingQueue<>();
+        for (int attempt = 1; ; attempt++) {
+            String setup = sessionUpdate(options, reasoningAccepted);
+            Connection connection = take(options.openAiKey, setup);
+            boolean kept = connection != null;
+            if (connection == null) {
+                connection = open(options.openAiKey, setup);
+            }
+            boolean done = false;
+            try {
+                read(connection, text, handler, kept);
+                done = true;
+                return;
+            } catch (Retry retry) {
+                if (attempt >= 3) {
+                    throw retry.problem;
+                }
+                // A kept connection had ended meanwhile, or the setup needs changing: a new connection.
+            } finally {
+                if (done) {
+                    giveBack(connection);   // ready for the next piece
+                } else {
+                    connection.close();     // (a reading may still be going on in it)
+                }
+            }
+        }
+    }
+
+    /**
+     * Opens a connection ahead of time (if there isn't one already), so the next reading starts
+     * sooner: connecting and setting up takes about a second, more from far away. Any thread.
+     */
+    static void warm(Speaker.Options options) {
+        if (options.openAiKey.isEmpty()) {
+            return;
+        }
+        String setup;
+        try {
+            setup = sessionUpdate(options, reasoningAccepted);
+        } catch (TranslateException e) {
+            return;
+        }
+        long now = now();
+        synchronized (POOL) {
+            for (java.util.Iterator<Connection> it = IDLE.iterator(); it.hasNext(); ) {
+                Connection connection = it.next();
+                if (connection.tooOld(now) || !connection.stillGood()) {
+                    it.remove();
+                    connection.close();
+                } else if (connection.matches(options.openAiKey, setup)) {
+                    return;   // one is ready
+                }
+            }
+            if (now - lastWarmAt < WARM_EVERY_MS) {
+                return;   // (just tried; maybe it failed)
+            }
+            lastWarmAt = now;
+            try {
+                keep(open(options.openAiKey, setup), now);
+            } catch (TranslateException ignored) {
+                // A key with characters that aren't allowed: reported when reading.
+            }
+        }
+    }
+
+    /** Closes the connections kept open (the app is closing). */
+    static void closeAll() {
+        synchronized (POOL) {
+            for (Connection connection : IDLE) {
+                connection.close();
+            }
+            IDLE.clear();
+            lastWarmAt = 0;
+        }
+    }
+
+    /**
+     * One reading on one connection. The setup was sent as soon as the connection opened; OpenAI
+     * handles messages in order, so the text can be sent straight after it without waiting.
+     */
+    private static void read(Connection connection, String text, AiVoice.ChunkHandler handler, boolean kept)
+            throws TranslateException, Retry {
+        if (connection.opened) {
+            connection.socket.send(responseCreate(text));
+        }
+        boolean gotAudio = false;
+        String responseId = "";
+        while (true) {
+            Object event;
+            try {
+                event = connection.events.poll(IDLE_SECONDS, TimeUnit.SECONDS);
+            } catch (InterruptedException e) {
+                Thread.currentThread().interrupt();
+                throw new TranslateException("Stopped.", false);   // no longer needed
+            }
+            if (event == null) {
+                throw new TranslateException("OpenAI's voice service stopped responding.", false);
+            }
+            if (event == OPENED) {
+                connection.opened = true;
+                connection.socket.send(responseCreate(text));
+                continue;
+            }
+            if (event == CLOSED || event instanceof Closed) {
+                if (gotAudio) {
+                    return;
+                }
+                TranslateException problem = new TranslateException("OpenAI closed the voice connection"
+                        + (event instanceof Closed ? " (" + ((Closed) event).reason + ")." : "."), false);
+                if (kept) {
+                    throw new Retry(problem);   // it had ended while waiting: try a new one
+                }
+                throw problem;
+            }
+            if (event instanceof Failure) {
+                Failure failure = (Failure) event;
+                if (gotAudio && failure.code == 0) {
+                    return;   // the connection dropped right at the end: what was read is enough
+                }
+                if (kept && failure.code == 0) {
+                    throw new Retry(describe(failure));
+                }
+                throw describe(failure);
+            }
+            JSONObject message;
+            try {
+                message = new JSONObject((String) event);
+            } catch (JSONException e) {
+                continue;   // not something this app needs
+            }
+            switch (message.optString("type", "")) {
+                case "session.updated":
+                    connection.ready = true;
+                    break;
+                case "response.created":
+                    JSONObject created = message.optJSONObject("response");
+                    responseId = created == null ? "" : created.optString("id", "");
+                    break;
+                case "response.output_audio.delta":
+                case "response.audio.delta":
+                    if (!sameResponse(responseId, message.optString("response_id", ""))) {
+                        break;   // (left over from an earlier reading)
+                    }
+                    byte[] pcm = decode(message.optString("delta", ""));
+                    if (pcm.length > 0) {
+                        gotAudio = true;
+                        handler.onChunk(new AiVoice.Chunk(pcm, SAMPLE_RATE));
+                    }
+                    break;
+                case "response.done":
+                    JSONObject response = message.optJSONObject("response");
+                    if (response != null && !sameResponse(responseId, response.optString("id", ""))) {
+                        break;
+                    }
+                    String status = response == null ? "" : response.optString("status", "");
+                    if (gotAudio) {
+                        return;
+                    }
+                    if ("completed".equals(status)) {
+                        // Finished without a sound (it happens now and then): tried again.
+                        throw new TranslateException("OpenAI's voice didn't send any audio.", false);
+                    }
+                    throw new TranslateException("OpenAI didn't read the text (" + status + reason(response)
+                            + ").", false);
+                case "error":
+                    JSONObject error = message.optJSONObject("error");
+                    if (!gotAudio && reasoningAccepted && aboutReasoning(error)) {
+                        reasoningAccepted = false;   // set up without it from now on
+                        throw new Retry(describe(error));
+                    }
+                    throw describe(error);
+                default:
+                    break;   // other events (transcript, rate limits, …) aren't needed
+            }
+        }
+    }
+
+    private static boolean sameResponse(String expected, String id) {
+        return expected.isEmpty() || id.isEmpty() || expected.equals(id);
+    }
+
+    /** OpenAI turned down the "think less" setting (e.g. a model without it): it's left out. */
+    private static boolean aboutReasoning(JSONObject error) {
+        if (error == null) {
+            return false;
+        }
+        String about = (Prompts.string(error, "param") + " " + Prompts.string(error, "message")).toLowerCase(Locale.ROOT);
+        return about.contains("reasoning");
+    }
+
+    /** Sets the session up as a text-to-speech engine with the chosen voice and audio format. */
+    static String sessionUpdate(Speaker.Options options) throws TranslateException {
+        return sessionUpdate(options, true);
+    }
+
+    /**
+     * @param quick ask the model to think as little as possible before speaking (it's only reading
+     *              text out, so thinking just adds delay)
+     */
+    static String sessionUpdate(Speaker.Options options, boolean quick) throws TranslateException {
+        try {
+            JSONObject output = new JSONObject()
+                    .put("format", new JSONObject().put("type", "audio/pcm").put("rate", SAMPLE_RATE))
+                    .put("voice", options.openAiVoiceName);
+            JSONObject session = new JSONObject()
+                    .put("type", "realtime")
+                    .put("instructions", instructions(options))
+                    .put("output_modalities", new JSONArray().put("audio"))
+                    .put("audio", new JSONObject().put("output", output));
+            if (quick) {
+                session.put("reasoning", new JSONObject().put("effort", "minimal"));
+            }
+            return new JSONObject().put("type", "session.update").put("session", session).toString();
+        } catch (JSONException e) {
+            throw new TranslateException("Couldn't prepare the voice request.", false);
+        }
+    }
+
+    // ----------------------------------------------------------------------------------------
+    // Connections kept open between readings
+
+    private static final int MAX_KEPT = 2;                   // the piece being read and the next one
+    private static final long CLOSE_UNUSED_MS = 4 * 60_000L; // unused this long: closed
+    private static final long MAX_AGE_MS = 50 * 60_000L;     // OpenAI ends a session after 60 minutes
+    private static final long WARM_EVERY_MS = 10_000L;
+
+    private static final Object POOL = new Object();
+    private static final ArrayDeque<Connection> IDLE = new ArrayDeque<>();   // guarded by POOL, oldest first
+    private static long lastWarmAt;            // guarded by POOL
+    private static boolean cleanupScheduled;   // guarded by POOL
+    private static volatile boolean reasoningAccepted = true;
+    private static final ScheduledExecutorService CLEANER = Executors.newSingleThreadScheduledExecutor(task -> {
+        Thread thread = new Thread(task, "openai-voice-cleanup");
+        thread.setDaemon(true);
+        return thread;
+    });
+
+    /** A connection to OpenAI's voice service, set up for one voice and style. */
+    private static final class Connection {
+        final WebSocket socket;
+        final LinkedBlockingQueue<Object> events;
+        final String key;
+        final String setup;
+        final long openedAt = now();
+        volatile long unusedSince;
+        volatile boolean opened;   // connected, and the setup was sent
+        volatile boolean ready;    // OpenAI confirmed the setup
+
+        Connection(WebSocket socket, LinkedBlockingQueue<Object> events, String key, String setup) {
+            this.socket = socket;
+            this.events = events;
+            this.key = key;
+            this.setup = setup;
+        }
+
+        boolean matches(String key, String setup) {
+            return this.key.equals(key) && this.setup.equals(setup);
+        }
+
+        boolean tooOld(long now) {
+            return now - openedAt > MAX_AGE_MS;
+        }
+
+        /** Goes through what arrived while it waited. False if it ended or reported a problem meanwhile. */
+        boolean stillGood() {
+            Object event;
+            while ((event = events.poll()) != null) {
+                if (event == OPENED) {
+                    opened = true;
+                } else if (!(event instanceof String)) {
+                    return false;   // closed, or the connection failed
+                } else if (((String) event).contains("\"error\"")) {
+                    try {
+                        if ("error".equals(new JSONObject((String) event).optString("type"))) {
+                            return false;
+                        }
+                    } catch (JSONException ignored) {
+                        // Not JSON.
+                    }
+                } else if (((String) event).contains("session.updated")) {
+                    ready = true;
+                }
+            }
+            return true;
+        }
+
+        void close() {
+            socket.cancel();
+        }
+    }
+
+    /** Thrown when a reading should be tried again on a new connection. */
+    private static final class Retry extends Exception {
+        final TranslateException problem;
+
+        Retry(TranslateException problem) {
+            super(problem.getMessage());
+            this.problem = problem;
+        }
+    }
+
+    private static Connection open(String key, String setup) throws TranslateException {
         Request request;
         try {
             request = new Request.Builder()
                     .url(URL)
-                    .header("Authorization", "Bearer " + options.openAiKey)
+                    .header("Authorization", "Bearer " + key)
                     .build();
         } catch (IllegalArgumentException e) {
             throw new TranslateException("The OpenAI key contains characters that aren't allowed. Paste it again.",
                     true);
         }
+        final LinkedBlockingQueue<Object> events = new LinkedBlockingQueue<>();
         WebSocket socket = CLIENT.newWebSocket(request, new WebSocketListener() {
             @Override
             public void onOpen(WebSocket webSocket, Response response) {
+                webSocket.send(setup);   // first thing, before any text
                 events.add(OPENED);
             }
 
@@ -125,92 +432,67 @@ final class OpenAiSpeech {
                 events.add(new Failure(cause, response == null ? 0 : response.code(), bodyOf(response)));
             }
         });
-        boolean gotAudio = false;
-        try {
-            while (true) {
-                Object event;
-                try {
-                    event = events.poll(IDLE_SECONDS, TimeUnit.SECONDS);
-                } catch (InterruptedException e) {
-                    Thread.currentThread().interrupt();
-                    throw new TranslateException("Stopped.", false);   // no longer needed
-                }
-                if (event == null) {
-                    throw new TranslateException("OpenAI's voice service stopped responding.", false);
-                }
-                if (event == OPENED) {
-                    socket.send(sessionUpdate(options));
-                    continue;
-                }
-                if (event == CLOSED || event instanceof Closed) {
-                    if (gotAudio) {
-                        return;
-                    }
-                    throw new TranslateException("OpenAI closed the voice connection"
-                            + (event instanceof Closed ? " (" + ((Closed) event).reason + ")." : "."), false);
-                }
-                if (event instanceof Failure) {
-                    if (gotAudio && ((Failure) event).code == 0) {
-                        return;   // the connection dropped right at the end: what was read is enough
-                    }
-                    throw describe((Failure) event);
-                }
-                JSONObject message;
-                try {
-                    message = new JSONObject((String) event);
-                } catch (JSONException e) {
-                    continue;   // not something this app needs
-                }
-                switch (message.optString("type", "")) {
-                    case "session.updated":
-                        socket.send(responseCreate(text));
-                        break;
-                    case "response.output_audio.delta":
-                    case "response.audio.delta":
-                        byte[] pcm = decode(message.optString("delta", ""));
-                        if (pcm.length > 0) {
-                            gotAudio = true;
-                            handler.onChunk(new AiVoice.Chunk(pcm, SAMPLE_RATE));
-                        }
-                        break;
-                    case "response.done":
-                        JSONObject response = message.optJSONObject("response");
-                        String status = response == null ? "" : response.optString("status", "");
-                        if (gotAudio) {
-                            return;
-                        }
-                        if ("completed".equals(status)) {
-                            // Finished without a sound (it happens now and then): tried again.
-                            throw new TranslateException("OpenAI's voice didn't send any audio.", false);
-                        }
-                        throw new TranslateException("OpenAI didn't read the text (" + status + reason(response)
-                                + ").", false);
-                    case "error":
-                        throw describe(message.optJSONObject("error"));
-                    default:
-                        break;   // other events (transcript, rate limits, …) aren't needed
+        return new Connection(socket, events, key, setup);
+    }
+
+    /** A kept connection set up the same way, or null. Others (old settings, ended) are closed. */
+    private static Connection take(String key, String setup) {
+        long now = now();
+        synchronized (POOL) {
+            Connection found = null;
+            for (java.util.Iterator<Connection> it = IDLE.descendingIterator(); it.hasNext(); ) {
+                Connection connection = it.next();
+                boolean usable = connection.matches(key, setup) && !connection.tooOld(now) && connection.stillGood();
+                if (usable && found == null) {
+                    found = connection;
+                    it.remove();
+                } else if (!usable) {
+                    it.remove();
+                    connection.close();
                 }
             }
-        } finally {
-            socket.cancel();
+            return found;
         }
     }
 
-    /** Sets the session up as a text-to-speech engine with the chosen voice and audio format. */
-    static String sessionUpdate(Speaker.Options options) throws TranslateException {
-        try {
-            JSONObject output = new JSONObject()
-                    .put("format", new JSONObject().put("type", "audio/pcm").put("rate", SAMPLE_RATE))
-                    .put("voice", options.openAiVoiceName);
-            JSONObject session = new JSONObject()
-                    .put("type", "realtime")
-                    .put("instructions", instructions(options))
-                    .put("output_modalities", new JSONArray().put("audio"))
-                    .put("audio", new JSONObject().put("output", output));
-            return new JSONObject().put("type", "session.update").put("session", session).toString();
-        } catch (JSONException e) {
-            throw new TranslateException("Couldn't prepare the voice request.", false);
+    private static void giveBack(Connection connection) {
+        synchronized (POOL) {
+            keep(connection, now());
         }
+    }
+
+    // Guarded by POOL.
+    private static void keep(Connection connection, long now) {
+        connection.unusedSince = now;
+        IDLE.addLast(connection);
+        while (IDLE.size() > MAX_KEPT) {
+            IDLE.pollFirst().close();
+        }
+        if (!cleanupScheduled) {
+            cleanupScheduled = true;
+            CLEANER.schedule(OpenAiSpeech::closeUnused, CLOSE_UNUSED_MS / 4, TimeUnit.MILLISECONDS);
+        }
+    }
+
+    private static void closeUnused() {
+        long now = now();
+        synchronized (POOL) {
+            for (java.util.Iterator<Connection> it = IDLE.iterator(); it.hasNext(); ) {
+                Connection connection = it.next();
+                if (now - connection.unusedSince > CLOSE_UNUSED_MS || connection.tooOld(now)) {
+                    it.remove();
+                    connection.close();
+                }
+            }
+            cleanupScheduled = !IDLE.isEmpty();
+            if (cleanupScheduled) {
+                CLEANER.schedule(OpenAiSpeech::closeUnused, CLOSE_UNUSED_MS / 4, TimeUnit.MILLISECONDS);
+            }
+        }
+    }
+
+    private static long now() {
+        return System.nanoTime() / 1_000_000L;
     }
 
     /** Asks for one reading of the text, kept out of any conversation. */

@@ -24,7 +24,7 @@ import java.util.concurrent.TimeUnit;
  * The natural AI voice: Gemini's speech model (or OpenAI's, see {@link OpenAiSpeech}) reads the
  * text like a person, with feeling. Audio is streamed: playback starts as soon as the first fraction
  * of a second arrives, instead of waiting for the whole clip. The next piece of text is generated
- * while the current one plays.
+ * while the current one plays, and pieces read back to back play without a pause between them.
  * Call speak/stop/close on the main thread.
  */
 final class AiVoice {
@@ -41,6 +41,7 @@ final class AiVoice {
     private static final int DEFAULT_RATE = 24000;
     private static final long STALL_MS = 30_000;   // no audio for this long: give up on the AI voice
     private static final int MAX_ATTEMPTS = 3;     // tries per piece before falling back to the phone voice
+    private static final long NEXT_PIECE_WAIT_MS = 150;   // after a piece: how long the output waits for the next
     private static final Object END = new Object();
 
     /** A part of the audio: raw 16-bit mono samples and their rate. */
@@ -394,36 +395,61 @@ final class AiVoice {
     // ----------------------------------------------------------------------------------------
     // Playback (on the player thread)
 
+    // Player thread only: the audio output, kept open while pieces are read back to back, so there's
+    // no pause between them.
+    private AudioTrack out;
+    private int outRate;
+    private int outGeneration;
+    private long outFrames;   // written to it so far
+
     private void playLoop() {
-        while (!closed) {
-            Job job;
-            try {
-                job = jobs.take();
-            } catch (InterruptedException e) {
-                return;
-            }
-            if (job.generation != currentGeneration()) {
-                continue;
-            }
-            try {
+        Job written = null;   // all its audio is in the output, but the end may still be playing
+        try {
+            while (!closed) {
+                Job job = out == null ? jobs.take() : jobs.poll(NEXT_PIECE_WAIT_MS, TimeUnit.MILLISECONDS);
+                if (job == null) {
+                    drainOut();   // nothing more to read now: let the end play out
+                    written = finish(written);
+                    continue;
+                }
+                written = finish(written);
+                if (job.generation != currentGeneration()) {
+                    continue;
+                }
+                if (out != null && outGeneration != job.generation) {
+                    releaseOut();   // (left from before a stop)
+                }
                 Throwable problem = play(job);
                 if (problem != null) {
+                    releaseOut();
                     fail(job, problem);
                     continue;
                 }
-            } catch (InterruptedException e) {
-                return;
+                if (job.generation != currentGeneration()) {
+                    releaseOut();   // stopped while it was read
+                } else if (out == null) {
+                    finished(job);
+                } else {
+                    written = job;
+                }
             }
+        } catch (InterruptedException e) {
+            // Closing.
+        } finally {
+            releaseOut();
+        }
+    }
+
+    private Job finish(Job job) {
+        if (job != null) {
             finished(job);
         }
+        return null;
     }
 
     /** Plays one piece as its audio streams in. Returns the error if generating it failed. */
     private Throwable play(Job job) throws InterruptedException {
-        AudioTrack audio = null;
         SampleAligner aligner = new SampleAligner();
-        int sampleRate = DEFAULT_RATE;
-        long frames = 0;
         long lastData = SystemClock.uptimeMillis();
         try {
             while (job.generation == currentGeneration() && !closed) {
@@ -446,41 +472,70 @@ final class AiVoice {
                 if (data.length == 0) {
                     continue;
                 }
-                if (audio == null) {
-                    sampleRate = chunk.sampleRate;
-                    audio = openTrack(sampleRate);
-                    if (audio == null) {
+                if (out != null && outRate != chunk.sampleRate) {
+                    drainOut();   // a different audio format: a new output
+                }
+                if (out == null) {
+                    out = openTrack(chunk.sampleRate);
+                    if (out == null) {
                         return null;   // the phone couldn't open audio output; skip this piece
                     }
-                    track = audio;
-                    audio.play();
+                    outRate = chunk.sampleRate;
+                    outGeneration = job.generation;
+                    outFrames = 0;
+                    track = out;
+                    out.play();
                 }
                 int written = 0;
                 while (written < data.length && job.generation == currentGeneration() && !closed) {
-                    int count = audio.write(data, written, Math.min(4800, data.length - written));
+                    int count = out.write(data, written, Math.min(4800, data.length - written));
                     if (count <= 0) {
                         break;
                     }
                     written += count;
                 }
-                frames += written / 2;
+                outFrames += written / 2;
             }
-            if (audio != null && job.generation == currentGeneration() && !closed) {
+            return null;
+        } catch (IllegalStateException ignored) {
+            releaseOut();
+            return null;   // stopped from another thread
+        }
+    }
+
+    /** Lets what's left in the output play to the end, then closes it. */
+    private void drainOut() {
+        AudioTrack audio = out;
+        if (audio == null) {
+            return;
+        }
+        try {
+            if (outGeneration == currentGeneration() && !closed) {
                 audio.stop();   // plays out what's left in the buffer
-                long deadline = SystemClock.uptimeMillis() + 2000 + frames * 1000L / sampleRate;
-                while (job.generation == currentGeneration() && !closed
-                        && (audio.getPlaybackHeadPosition() & 0xFFFFFFFFL) < frames
+                long left = outFrames - (audio.getPlaybackHeadPosition() & 0xFFFFFFFFL);
+                long deadline = SystemClock.uptimeMillis() + 2000 + Math.max(0, left) * 1000L / outRate;
+                while (outGeneration == currentGeneration() && !closed
+                        && (audio.getPlaybackHeadPosition() & 0xFFFFFFFFL) < outFrames
                         && SystemClock.uptimeMillis() < deadline) {
                     SystemClock.sleep(30);
                 }
             }
-            return null;
         } catch (IllegalStateException ignored) {
-            return null;   // stopped from another thread
-        } finally {
-            if (audio != null) {
-                track = null;
+            // Stopped from another thread.
+        }
+        releaseOut();
+    }
+
+    private void releaseOut() {
+        AudioTrack audio = out;
+        if (audio != null) {
+            out = null;
+            track = null;
+            outFrames = 0;
+            try {
                 audio.release();
+            } catch (IllegalStateException ignored) {
+                // Already released.
             }
         }
     }
