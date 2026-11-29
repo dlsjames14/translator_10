@@ -35,6 +35,10 @@ final class AiVoice {
 
         /** The AI voice failed; {@code unread} is the text that hasn't been read yet. Main thread. */
         void onFailed(String unread, TranslateException error);
+
+        /** Speech started from silence, {@code delayMs} after the text was handed over. Main thread. */
+        default void onFirstSound(long delayMs) {
+        }
     }
 
     private static final String BASE_URL = "https://generativelanguage.googleapis.com/v1beta/models/";
@@ -58,6 +62,7 @@ final class AiVoice {
     private static final class Job {
         final int generation;
         final String text;
+        final long createdAt = SystemClock.uptimeMillis();
         /** Chunk objects as they arrive, then END, or a Throwable if it failed. */
         final LinkedBlockingQueue<Object> audio = new LinkedBlockingQueue<>();
         Future<?> task;
@@ -485,6 +490,13 @@ final class AiVoice {
                     outFrames = 0;
                     track = out;
                     out.play();
+                    final long delay = SystemClock.uptimeMillis() - job.createdAt;
+                    final int generationNow = job.generation;
+                    main.post(() -> {
+                        if (generationNow == currentGeneration() && !closed) {
+                            callback.onFirstSound(delay);
+                        }
+                    });
                 }
                 int written = 0;
                 while (written < data.length && job.generation == currentGeneration() && !closed) {

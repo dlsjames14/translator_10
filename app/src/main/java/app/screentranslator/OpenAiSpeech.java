@@ -7,6 +7,7 @@ import org.json.JSONException;
 import org.json.JSONObject;
 
 import java.io.IOException;
+import java.io.InputStream;
 import java.net.SocketTimeoutException;
 import java.net.UnknownHostException;
 import java.util.ArrayDeque;
@@ -16,17 +17,28 @@ import java.util.concurrent.LinkedBlockingQueue;
 import java.util.concurrent.ScheduledExecutorService;
 import java.util.concurrent.TimeUnit;
 
+import okhttp3.Call;
+import okhttp3.Callback;
+import okhttp3.MediaType;
 import okhttp3.OkHttpClient;
 import okhttp3.Request;
+import okhttp3.RequestBody;
 import okhttp3.Response;
 import okhttp3.ResponseBody;
 import okhttp3.WebSocket;
 import okhttp3.WebSocketListener;
 
 /**
- * The OpenAI voice: OpenAI's realtime speech model (gpt-realtime-2.1-mini) reads the text like a
- * person, with feeling. OpenAI's older text-to-speech models shut down on January 6, 2027, and this
- * is the replacement OpenAI names. The model is set up as a text-to-speech engine, and each text is
+ * The OpenAI voice. Two ways, the faster first:
+ * <ul>
+ * <li>OpenAI's speech model (gpt-4o-mini-tts) turns the text straight into speech, which starts in a
+ * fraction of a second. OpenAI shuts it down on January 6, 2027; once it stops working (or turns
+ * down the chosen voice) the app switches to the second way by itself.</li>
+ * <li>OpenAI's realtime speech model (gpt-realtime-2.1-mini), the replacement OpenAI names. It
+ * thinks briefly before every reply (over a second even at the lowest setting), so it starts later.</li>
+ * </ul>
+ * Both read the text like a person, with feeling.
+ * <p>About the realtime model: The model is set up as a text-to-speech engine, and each text is
  * sent as a one-off request, so it reads the text instead of chatting about it. Audio arrives in
  * pieces and is handed over as it comes. Runs on a background thread.
  * To start speaking sooner, the model is asked to think as little as possible (it only reads), and
@@ -35,6 +47,7 @@ import okhttp3.WebSocketListener;
 final class OpenAiSpeech {
 
     static final String MODEL = "gpt-realtime-2.1-mini";
+    static final String FAST_MODEL = "gpt-4o-mini-tts";
     static final String DEFAULT_VOICE = "marin";
 
     /** Voices offered in the settings: name, note. OpenAI recommends marin and cedar for the best quality. */
@@ -52,6 +65,10 @@ final class OpenAiSpeech {
     };
 
     private static final String URL = "wss://api.openai.com/v1/realtime?model=" + MODEL;
+    private static final String SPEECH_URL = "https://api.openai.com/v1/audio/speech";
+    private static final String FAST_MODEL_URL = "https://api.openai.com/v1/models/" + FAST_MODEL;
+    private static final long FAST_MODEL_ENDS = 1799193600000L;   // 2027-01-06 00:00 UTC, OpenAI's shutdown
+    private static final MediaType JSON = MediaType.get("application/json; charset=utf-8");
     private static final int SAMPLE_RATE = 24000;
     private static final long IDLE_SECONDS = 30;   // nothing from OpenAI for this long: give up
     private static final Object OPENED = new Object();
@@ -62,6 +79,16 @@ final class OpenAiSpeech {
             .readTimeout(0, TimeUnit.SECONDS)      // the idle check below does this job
             .pingInterval(15, TimeUnit.SECONDS)
             .build();
+    // For the speech model: shares the connection, so it's set up once and then reused.
+    private static final OkHttpClient HTTP = CLIENT.newBuilder()
+            .readTimeout(30, TimeUnit.SECONDS)
+            .build();
+
+    private static volatile boolean fastGone;   // OpenAI no longer offers the speech model
+    private static final java.util.Set<String> FAST_REFUSED_VOICES =
+            java.util.Collections.newSetFromMap(new java.util.concurrent.ConcurrentHashMap<>());
+    private static volatile String lastModel = "";
+    private static long lastFastWarmAt;   // guarded by POOL
 
     /** A failed connection: what went wrong, and the HTTP status if the server answered. */
     private static final class Failure {
@@ -93,6 +120,192 @@ final class OpenAiSpeech {
         if (options.openAiKey.isEmpty()) {
             throw new TranslateException("No OpenAI key.", true);
         }
+        AiVoice.ChunkHandler fast = chunk -> {
+            lastModel = FAST_MODEL;
+            handler.onChunk(chunk);
+        };
+        if (fastUsable(options) && streamFast(text, options, fast)) {
+            return;
+        }
+        streamRealtime(text, options, chunk -> {
+            lastModel = MODEL;
+            handler.onChunk(chunk);
+        });
+    }
+
+    /** The model that read the last piece (for showing in Test voice). */
+    static String lastModel() {
+        return lastModel;
+    }
+
+    private static boolean fastUsable(Speaker.Options options) {
+        return !fastGone && System.currentTimeMillis() < FAST_MODEL_ENDS
+                && !FAST_REFUSED_VOICES.contains(options.openAiVoiceName);
+    }
+
+    // ----------------------------------------------------------------------------------------
+    // The speech model (fast)
+
+    /**
+     * Reads the text with the speech model, handing over raw audio as it streams in.
+     *
+     * @return false if the speech model can't be used (gone, or it doesn't offer this voice): use
+     * the realtime model instead
+     */
+    private static boolean streamFast(String text, Speaker.Options options, AiVoice.ChunkHandler handler)
+            throws TranslateException {
+        Request request;
+        try {
+            request = new Request.Builder()
+                    .url(SPEECH_URL)
+                    .header("Authorization", "Bearer " + options.openAiKey)
+                    .post(RequestBody.create(speechBody(text, options), JSON))
+                    .build();
+        } catch (IllegalArgumentException e) {
+            throw new TranslateException("The OpenAI key contains characters that aren't allowed. Paste it again.",
+                    true);
+        }
+        Call call = HTTP.newCall(request);
+        boolean gotAudio = false;
+        boolean finished = false;
+        try (Response response = call.execute()) {
+            if (!response.isSuccessful()) {
+                int code = response.code();
+                String error = bodyOf(response);
+                finished = true;
+                if (fastUnavailable(code, error, options.openAiVoiceName)) {
+                    return false;
+                }
+                if (code == 400 || code == 404 || code == 422) {
+                    return false;   // something this way can't do: the realtime model reads it instead
+                }
+                throw describe(new Failure(null, code, error));
+            }
+            ResponseBody body = response.body();
+            if (body == null) {
+                throw new TranslateException("OpenAI's voice didn't send any audio.", false);
+            }
+            InputStream in = body.byteStream();
+            byte[] buffer = new byte[4800];   // 0.1 s of audio
+            int count;
+            while ((count = in.read(buffer)) > 0) {
+                gotAudio = true;
+                handler.onChunk(new AiVoice.Chunk(java.util.Arrays.copyOf(buffer, count), SAMPLE_RATE));
+            }
+            finished = true;
+            if (!gotAudio) {
+                throw new TranslateException("OpenAI's voice didn't send any audio.", false);
+            }
+            return true;
+        } catch (UnknownHostException e) {
+            throw new TranslateException("No internet connection.", false);
+        } catch (SocketTimeoutException e) {
+            throw new TranslateException("OpenAI's voice service didn't answer.", false);
+        } catch (java.io.InterruptedIOException e) {
+            Thread.currentThread().interrupt();
+            throw new TranslateException("Stopped.", false);   // no longer needed
+        } catch (IOException e) {
+            if (Thread.currentThread().isInterrupted()) {
+                throw new TranslateException("Stopped.", false);
+            }
+            throw new TranslateException("Network problem: " + e.getMessage(), false);
+        } finally {
+            if (!finished) {
+                call.cancel();   // stopped part way, or failed
+            }
+        }
+    }
+
+    static String speechBody(String text, Speaker.Options options) throws TranslateException {
+        try {
+            return new JSONObject()
+                    .put("model", FAST_MODEL)
+                    .put("voice", options.openAiVoiceName)
+                    .put("input", text)
+                    .put("instructions", "Read the text aloud in the language it is written in, with natural native "
+                            + "pronunciation, like a real person: " + options.style() + ".")
+                    .put("response_format", "pcm")   // raw 24 kHz audio: the fastest to start
+                    .toString();
+        } catch (JSONException e) {
+            throw new TranslateException("Couldn't prepare the voice request.", false);
+        }
+    }
+
+    /**
+     * True when the speech model can't do this (it was shut down, the account can't use it, or it
+     * doesn't offer the voice), so the realtime model should read instead. Remembered.
+     */
+    static boolean fastUnavailable(int code, String body, String voice) {
+        String lower = body == null ? "" : body.toLowerCase(Locale.ROOT);
+        String param = "";
+        try {
+            JSONObject error = new JSONObject(body).optJSONObject("error");
+            if (error != null) {
+                param = Prompts.string(error, "param").toLowerCase(Locale.ROOT);
+            }
+        } catch (JSONException ignored) {
+            // Not JSON.
+        }
+        if (code == 400 && (param.contains("voice") || (lower.contains("voice") && !lower.contains("model")))) {
+            FAST_REFUSED_VOICES.add(voice);
+            return true;
+        }
+        boolean aboutModel = lower.contains("model_not_found") || lower.contains("does not exist")
+                || lower.contains("deprecated") || lower.contains("shut down") || lower.contains("no longer")
+                || (param.contains("model"));
+        if (code == 404 || code == 410 || ((code == 400 || code == 403) && aboutModel)) {
+            fastGone = true;
+            return true;
+        }
+        return false;
+    }
+
+    /** Opens the connection for the speech model ahead of time (and checks the model is still there). */
+    private static void warmFast(Speaker.Options options) {
+        long now = now();
+        synchronized (POOL) {
+            if (now - lastFastWarmAt < FAST_WARM_EVERY_MS) {
+                return;   // the connection stays open for a few minutes after each use
+            }
+            lastFastWarmAt = now;
+        }
+        Request request;
+        try {
+            request = new Request.Builder()
+                    .url(FAST_MODEL_URL)
+                    .header("Authorization", "Bearer " + options.openAiKey)
+                    .get()
+                    .build();
+        } catch (IllegalArgumentException e) {
+            return;   // reported when reading
+        }
+        HTTP.newCall(request).enqueue(new Callback() {
+            @Override
+            public void onFailure(Call call, IOException e) {
+                synchronized (POOL) {
+                    lastFastWarmAt = 0;   // try again next time
+                }
+            }
+
+            @Override
+            public void onResponse(Call call, Response response) {
+                try {
+                    if (response.code() == 404) {
+                        fastGone = true;   // shut down: get the realtime model ready instead
+                        warm(options);
+                    }
+                } finally {
+                    response.close();
+                }
+            }
+        });
+    }
+
+    // ----------------------------------------------------------------------------------------
+    // The realtime model
+
+    private static void streamRealtime(String text, Speaker.Options options, AiVoice.ChunkHandler handler)
+            throws TranslateException {
         for (int attempt = 1; ; attempt++) {
             String setup = sessionUpdate(options, reasoningAccepted);
             Connection connection = take(options.openAiKey, setup);
@@ -126,6 +339,10 @@ final class OpenAiSpeech {
      */
     static void warm(Speaker.Options options) {
         if (options.openAiKey.isEmpty()) {
+            return;
+        }
+        if (fastUsable(options)) {
+            warmFast(options);
             return;
         }
         String setup;
@@ -165,6 +382,7 @@ final class OpenAiSpeech {
             }
             IDLE.clear();
             lastWarmAt = 0;
+            lastFastWarmAt = 0;
         }
     }
 
@@ -317,6 +535,7 @@ final class OpenAiSpeech {
     private static final long CLOSE_UNUSED_MS = 4 * 60_000L; // unused this long: closed
     private static final long MAX_AGE_MS = 50 * 60_000L;     // OpenAI ends a session after 60 minutes
     private static final long WARM_EVERY_MS = 10_000L;
+    private static final long FAST_WARM_EVERY_MS = 60_000L;
 
     private static final Object POOL = new Object();
     private static final ArrayDeque<Connection> IDLE = new ArrayDeque<>();   // guarded by POOL, oldest first

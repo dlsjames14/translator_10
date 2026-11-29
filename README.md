@@ -262,25 +262,28 @@ Translations can be read out loud, with one of three voices (choose under **Read
   until the limit starts over at midnight Pacific time (5 PM Korea time in winter, 4 PM in summer).
   If the internet drops or the per-minute limit is hit, the phone voice fills in for a minute.
   Google may use free-tier requests to improve its products.
-- **Natural AI voice (ChatGPT / OpenAI):** OpenAI's speech AI (`gpt-realtime-2.1-mini`) reads like a
-  real person, with emotion that fits the words. It needs internet and an OpenAI API key **with
+- **Natural AI voice (ChatGPT / OpenAI):** OpenAI's speech AI reads like a real person, with emotion
+  that fits the words. Until January 6, 2027 it uses OpenAI's fast speech model (`gpt-4o-mini-tts`),
+  which starts speaking each line in a fraction of a second; after OpenAI turns that model off, the
+  app switches by itself to OpenAI's newer `gpt-realtime-2.1-mini`, which thinks briefly before every
+  line and so starts about a second later. (It also switches for a voice the fast model doesn't offer.) It needs internet and an OpenAI API key **with
   credit** (the same key the ChatGPT translation engine uses; paste it in the box that appears).
-  There's no daily limit, but it's paid per use: roughly **2–3 US cents per minute of speech**
-  (OpenAI charges $20 per million audio tokens it speaks; a short translation costs a fraction of a
-  cent). Choose:
+  There's no daily limit, but it's paid per use: roughly **1.5 US cents per minute of speech** with
+  the fast model, **2–3 cents** with the newer one (a short translation costs a fraction of a cent). Choose:
   - **Voice:** Marin or Cedar (OpenAI's most natural voices), or Coral, Sage, Shimmer, Ballad, Verse,
     Alloy, Ash, Echo.
   - **Speaking style:** the same four styles as the Gemini voice.
 
-  This uses OpenAI's realtime voice model, because OpenAI's older text-to-speech models
-  (tts-1, tts-1-hd, gpt-4o-mini-tts) stop working on January 6, 2027. The model is told to act as a
+  The newer realtime model is told to act as a
   reader, so it reads the translation word for word instead of answering it. If the key is wrong, the
   credit runs out or the internet drops, the app says so and the phone voice reads instead.
 
-  To start speaking quickly, the model is asked to think as little as possible before it speaks (it
-  only reads), the connection to OpenAI is kept open between lines (and closed after 4 minutes
-  without speech), and while a translation is still being made the app already opens the
-  connection, so the voice is ready when the translation arrives.
+  To start speaking quickly, the connection to OpenAI is kept open between lines (and closed after a
+  few minutes without speech), and while a translation is still being made the app already opens
+  it, so the voice is ready when the translation arrives. The realtime model is also asked to think
+  as little as possible (it only reads).
+
+  **Test voice** shows how many seconds the voice took to start, and which model spoke.
 
 Both natural voices: lines that come one after another play straight through without a pause, and
 when a long text is read (e.g. a whole card), the first sentence is sent on its own so it can be
@@ -366,7 +369,7 @@ arm64 code only.
 | `LivePanel.java`, `SelectionView.java` | The Live panel and the drag-a-box layer. |
 | `Speaker.java` | Reads translations aloud: the phone voice (Android text-to-speech, voice picked from the language name) or the AI voice, with automatic fallback; turns other sound down while speaking. |
 | `AiVoice.java` | The natural AI voice: streams Gemini 3.8 TTS audio (or OpenAI's, below) and plays it as it arrives (style sent separately so it isn't read aloud); the next piece is generated while the current one plays, into one audio output kept open while pieces follow each other. |
-| `OpenAiSpeech.java` | The OpenAI voice: Realtime API WebSocket sessions (`gpt-realtime-2.1-mini`, set up as a text-to-speech reader with minimal reasoning), kept open and reused between pieces (up to 2, closed after 4 idle minutes or 50 minutes of age) and opened ahead of time while translating; streams 24 kHz PCM audio back to `AiVoice`. |
+| `OpenAiSpeech.java` | The OpenAI voice: first the Speech API (`gpt-4o-mini-tts`, streamed raw 24 kHz PCM over a kept-alive OkHttp connection, until its January 6, 2027 shutdown or if it refuses the voice), otherwise Realtime API WebSocket sessions (`gpt-realtime-2.1-mini`, set up as a text-to-speech reader with minimal reasoning), kept open and reused between pieces (up to 2, closed after 4 idle minutes or 50 minutes of age) and opened ahead of time while translating; streams 24 kHz PCM audio back to `AiVoice`. |
 | `ScreenText.java` | Reads the text in a screenshot on the phone (ML Kit): for the on-device engine, and to show text in progress with Gemini and ChatGPT. |
 | `AudioListener.java`, `SpeechChunker.java`, `Wav.java` | Audio translation: records the phone's sound (playback capture) or the microphone, converts it to 16 kHz mono, and cuts it into clips of speech at the pauses. |
 | `LiveLines.java` | Live mode's list of what's shown, and of unfinished sentences waiting to end (whole sentences, not pieces). |

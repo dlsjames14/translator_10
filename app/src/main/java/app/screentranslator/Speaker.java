@@ -32,6 +32,10 @@ final class Speaker {
          * @param needsVoice true when installing a voice (or a speech app) would fix it
          */
         void onProblem(String message, boolean needsVoice);
+
+        /** The natural voice started speaking {@code delayMs} after it was asked to; {@code by} says which. */
+        default void onVoiceStarted(long delayMs, String by) {
+        }
     }
 
     /** Which voice to use and how, taken from the settings. */
@@ -355,6 +359,14 @@ final class Speaker {
                 @Override
                 public void onFailed(String unread, TranslateException error) {
                     aiFailed(unread, error);
+                }
+
+                @Override
+                public void onFirstSound(long delayMs) {
+                    Options current = aiOptions;
+                    String by = current == null ? "" : current.openAi
+                            ? "OpenAI " + OpenAiSpeech.lastModel() : "Gemini " + current.aiModel;
+                    listener.onVoiceStarted(delayMs, by.trim());
                 }
             });
         }

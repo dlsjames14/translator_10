@@ -673,6 +673,8 @@ public class MainActivity extends Activity {
     // ----------------------------------------------------------------------------------------
     // Read aloud
 
+    private boolean timingTest;   // show how quickly the voice started, once per Test voice
+
     private void onTestVoice() {
         saveFields();
         if (testSpeaker != null && testSpeaker.unavailable()) {
@@ -690,8 +692,19 @@ public class MainActivity extends Activity {
                 public void onProblem(String message, boolean needsVoice) {
                     showVoiceProblem(message, needsVoice);
                 }
+
+                @Override
+                public void onVoiceStarted(long delayMs, String by) {
+                    if (timingTest && !isFinishing() && !isDestroyed()) {
+                        timingTest = false;
+                        Toast.makeText(MainActivity.this, String.format(java.util.Locale.ROOT,
+                                "The voice started %.1f seconds after it was asked%s.", delayMs / 1000.0,
+                                by.isEmpty() ? "" : " (" + by + ")"), Toast.LENGTH_LONG).show();
+                    }
+                }
             });
         }
+        timingTest = true;
         testSpeaker.forgetProblems();
         testSpeaker.retryAiVoice();
         String language = prefs.language();
@@ -930,7 +943,7 @@ public class MainActivity extends Activity {
         voices.addView(optionNote("Sounds like a real person, with feeling. Uses your free Gemini key (daily "
                 + "limits)."));
         voices.addView(openAiVoiceOption);
-        voices.addView(optionNote("OpenAI's most natural voices. Paid: roughly 2–3 US cents per minute of speech."));
+        voices.addView(optionNote("OpenAI's most natural voices. Paid: roughly 1.5–3 US cents per minute of speech."));
         phoneVoiceOption.setOnClickListener(v -> onVoiceModeChosen(Prefs.VOICE_PHONE));
         aiVoiceOption.setOnClickListener(v -> onVoiceModeChosen(Prefs.VOICE_AI));
         openAiVoiceOption.setOnClickListener(v -> onVoiceModeChosen(Prefs.VOICE_OPENAI));
@@ -1333,9 +1346,11 @@ public class MainActivity extends Activity {
         openAiMoodSpinner = spinner(moodLabels, position -> prefs.setAiVoiceMood(Speaker.AI_MOODS[position][0]));
         add(panel, openAiMoodSpinner, 0, true);
 
-        add(panel, secondary("Tap Test voice to hear it. Uses OpenAI's " + OpenAiSpeech.MODEL + " voice model "
-                + "(OpenAI's older speech models stop working in January 2027). If it can't be reached or your "
-                + "credit runs out, the phone voice takes over automatically."), 8, false);
+        add(panel, secondary("Tap Test voice to hear it; it also shows how quickly the voice started. Uses "
+                + "OpenAI's fast speech model (" + OpenAiSpeech.FAST_MODEL + ") until OpenAI turns it off on "
+                + "January 6, 2027. After that the app switches by itself to OpenAI's newer " + OpenAiSpeech.MODEL
+                + ", which takes a little longer to start each line. If it can't be reached or your credit runs "
+                + "out, the phone voice takes over automatically."), 8, false);
     }
 
     /** Shows the settings for the chosen voice. */
