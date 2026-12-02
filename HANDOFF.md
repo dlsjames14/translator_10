@@ -6,7 +6,7 @@ everything else: how the user likes to work, how the app is built and delivered,
 inside, the numbers that tune it, the history, what's unfinished, and how to test without Android Studio.
 
 Snapshot updated **2 December 2026**. Current version **3.0** (versionCode 17) on branch `version-2.7` of
-GitHub repo **`dlsjames14/translator_10`** (2.12 was `2cd0173`). 3.0 renamed the app to **Best AI Translator**
+GitHub repo **`dlsjames14/translator_10`** (3.0 = `1fab2d4`, release build 9; 2.12 was `2cd0173`). 3.0 renamed the app to **Best AI Translator**
 and added the paid **Best AI** engine with a PHP server + admin panel (`server/`, see §14).
 
 ---
