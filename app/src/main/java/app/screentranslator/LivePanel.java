@@ -39,7 +39,14 @@ final class LivePanel {
 
         /** Switch between every line and short summaries. */
         void onSummaryToggle();
+
+        /** A line was long-pressed twice: report it as offensive or wrong. */
+        default void onReport(CharSequence original, CharSequence translation) {
+        }
     }
+
+    private View lastPressed;      // a second long-press on the same line soon after reports it
+    private long lastPressedAt;
 
     private static final int MAX_ITEMS = 150;
 
@@ -302,7 +309,7 @@ final class LivePanel {
         final CharSequence copyText = summary + "\n\n" + lines;
         entry.setOnClickListener(v -> actions.onSpeak(summary));
         entry.setOnLongClickListener(v -> {
-            actions.onCopy(copyText);
+            longPress(v, copyText, lines, summary);
             return true;
         });
         LinearLayout.LayoutParams params = new LinearLayout.LayoutParams(
@@ -335,8 +342,9 @@ final class LivePanel {
             final CharSequence copyText = line.translation;
             final CharSequence spoken = line.translation;
             entry.setOnClickListener(v -> actions.onSpeak(spoken));
+            final String original = line.original;
             entry.setOnLongClickListener(v -> {
-                actions.onCopy(copyText);
+                longPress(v, copyText, original, line.translation);
                 return true;
             });
             items.addView(entry);
@@ -355,6 +363,19 @@ final class LivePanel {
         note.setPadding(0, dp(8), 0, dp(2));
         items.addView(note);
         trimAndScroll();
+    }
+
+    /** Long-press copies; a second long-press on the same line within a few seconds reports it. */
+    private void longPress(View view, CharSequence copyText, CharSequence original, CharSequence translation) {
+        long now = android.os.SystemClock.uptimeMillis();
+        if (view == lastPressed && now - lastPressedAt < 6000) {
+            lastPressed = null;
+            actions.onReport(original, translation);
+            return;
+        }
+        lastPressed = view;
+        lastPressedAt = now;
+        actions.onCopy(copyText);
     }
 
     void clear() {

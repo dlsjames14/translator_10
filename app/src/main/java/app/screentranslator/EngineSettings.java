@@ -35,6 +35,8 @@ final class EngineSettings {
                 return engine + "|" + geminiKey + "|" + geminiModel;
             case Prefs.ENGINE_OPENAI:
                 return engine + "|" + openAiKey + "|" + openAiModel;
+            case Prefs.ENGINE_BEST:
+                return engine;
             default:
                 return engine + "|" + onDeviceModel;
         }
@@ -46,6 +48,8 @@ final class EngineSettings {
                 return new GeminiEngine(geminiKey, geminiModel);
             case Prefs.ENGINE_OPENAI:
                 return new OpenAiEngine(openAiKey, openAiModel);
+            case Prefs.ENGINE_BEST:
+                return new BestAiEngine(context);
             default:
                 return new OnDeviceEngine(context, ModelStore.byId(onDeviceModel));
         }

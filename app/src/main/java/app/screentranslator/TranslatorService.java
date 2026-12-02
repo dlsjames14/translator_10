@@ -187,6 +187,7 @@ public class TranslatorService extends Service {
     private TextView cardTitle;
     private TextView cardBody;
     private TextView cardCopy;
+    private TextView cardReport;          // ⚑: report an offensive or wrong translation
     private TextView cardSummaryChip;
     private String cardLanguage = Prefs.DEFAULT_LANGUAGE;
     private int requestId;
@@ -283,7 +284,7 @@ public class TranslatorService extends Service {
         removeOverlays();
         releaseCapture();
         if (data == null) {
-            toast("Screen capture permission was missing. Open Screen Translator and tap Start again.");
+            toast("Screen capture permission was missing. Open Best AI Translator and tap Start again.");
             shutdown();
             return;
         }
@@ -311,7 +312,7 @@ public class TranslatorService extends Service {
     private void goForeground() {
         NotificationManager notifications = getSystemService(NotificationManager.class);
         NotificationChannel channel = new NotificationChannel(
-                CHANNEL_ID, "Screen Translator", NotificationManager.IMPORTANCE_LOW);
+                CHANNEL_ID, "Best AI Translator", NotificationManager.IMPORTANCE_LOW);
         channel.setDescription("Shown while the translator bubble is on");
         notifications.createNotificationChannel(channel);
 
@@ -324,7 +325,7 @@ public class TranslatorService extends Service {
 
         Notification notification = new Notification.Builder(this, CHANNEL_ID)
                 .setSmallIcon(R.drawable.ic_translate)
-                .setContentTitle("Screen Translator is on")
+                .setContentTitle("Best AI Translator is on")
                 .setContentText("Tap the bubble in any app to translate.")
                 .setContentIntent(openApp)
                 .setOngoing(true)
@@ -389,7 +390,7 @@ public class TranslatorService extends Service {
             public void onStop() {
                 // The user tapped "Stop sharing" in the status bar, or Android ended it.
                 if (projection == session) {
-                    toast("Screen sharing ended, so Screen Translator turned off.");
+                    toast("Screen sharing ended, so Best AI Translator turned off.");
                     shutdown();
                 }
             }
@@ -400,7 +401,7 @@ public class TranslatorService extends Service {
         captureHeight = size.y;
         captureDpi = ui.getResources().getDisplayMetrics().densityDpi;
         reader = newReader(captureWidth, captureHeight);
-        virtualDisplay = session.createVirtualDisplay("ScreenTranslator", captureWidth, captureHeight, captureDpi,
+        virtualDisplay = session.createVirtualDisplay("BestAiTranslator", captureWidth, captureHeight, captureDpi,
                 DisplayManager.VIRTUAL_DISPLAY_FLAG_AUTO_MIRROR, reader.getSurface(), null, main);
     }
 
@@ -1016,6 +1017,22 @@ public class TranslatorService extends Service {
             }
 
             @Override
+            public void onReport(CharSequence original, CharSequence translation) {
+                if (!Account.available(TranslatorService.this)) {
+                    return;
+                }
+                final String engine = new Prefs(TranslatorService.this).engine();
+                new Thread(() -> {
+                    try {
+                        Account.report(getApplicationContext(), original.toString(), translation.toString(), engine);
+                        toast("Thanks, this line was reported. We'll review it.");
+                    } catch (TranslateException e) {
+                        toast("Couldn't send the report: " + e.getMessage());
+                    }
+                }, "report").start();
+            }
+
+            @Override
             public void onSpeak(CharSequence text) {
                 say(text.toString(), new Prefs(TranslatorService.this).language(), true);
             }
@@ -1140,14 +1157,14 @@ public class TranslatorService extends Service {
 
     /** The microphone permission is missing: open the app to ask for it. */
     private void askForMicrophone() {
-        toast("To translate audio, allow Screen Translator to record audio. Opening the app…");
+        toast("To translate audio, allow Best AI Translator to record audio. Opening the app…");
         Intent open = new Intent(this, MainActivity.class)
                 .setAction(MainActivity.ACTION_ASK_MICROPHONE)
                 .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
         try {
             startActivity(open);
         } catch (RuntimeException e) {
-            toast("Open Screen Translator and tap \"Allow listening\" under Audio translation.");
+            toast("Open Best AI Translator and tap \"Allow listening\" under Audio translation.");
         }
     }
 
@@ -2008,7 +2025,7 @@ public class TranslatorService extends Service {
                     boolean turnOff = moved && overCloseTarget;
                     hideCloseTarget();
                     if (turnOff) {
-                        toast("Screen Translator is off. Open the app to start it again.");
+                        toast("Best AI Translator is off. Open the app to start it again.");
                         shutdown();
                     } else if (moved) {
                         keepBubbleOnScreen(true);
@@ -2127,14 +2144,14 @@ public class TranslatorService extends Service {
         header.addView(cardSummaryChip, summaryParams);
 
         cardFix = chip("Open app", dark);
-        cardFix.setTooltipText("Open Screen Translator to fix this");
+        cardFix.setTooltipText("Open Best AI Translator to fix this");
         cardFix.setOnClickListener(v -> {
             hideCard();
             Intent open = new Intent(this, MainActivity.class).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
             try {
                 startActivity(open);
             } catch (RuntimeException e) {
-                toast("Open Screen Translator from your home screen.");
+                toast("Open Best AI Translator from your home screen.");
             }
         });
         cardFix.setVisibility(View.GONE);
@@ -2150,6 +2167,15 @@ public class TranslatorService extends Service {
                 ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
         copyParams.leftMargin = dp(8);
         header.addView(cardCopy, copyParams);
+
+        cardReport = chip("⚑", dark);
+        cardReport.setContentDescription("Report this translation");
+        cardReport.setTooltipText("Report an offensive or wrong translation");
+        cardReport.setOnClickListener(v -> onCardReport());
+        LinearLayout.LayoutParams reportParams = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        reportParams.leftMargin = dp(8);
+        header.addView(cardReport, reportParams);
 
         TextView close = chip("✕", dark);
         close.setContentDescription("Close");
@@ -2186,6 +2212,7 @@ public class TranslatorService extends Service {
         cardTitle.setText(("Translating to " + language + "…").toUpperCase(Locale.ROOT));
         cardBody.setText("Reading the text on your screen…");
         cardCopy.setVisibility(View.GONE);
+        cardReport.setVisibility(View.GONE);
         cardSpeak.setVisibility(View.GONE);
         cardSummaryChip.setVisibility(View.GONE);
         cardFix.setVisibility(View.GONE);
@@ -2206,6 +2233,8 @@ public class TranslatorService extends Service {
         cardSummary = null;
         cardSummarizing = false;
         cardCopy.setVisibility(success ? View.VISIBLE : View.GONE);
+        cardReport.setVisibility(hasText && Account.available(this) ? View.VISIBLE : View.GONE);
+        cardReport.setText("⚑");
         cardSpeak.setVisibility(hasText ? View.VISIBLE : View.GONE);
         cardSummaryChip.setVisibility(hasText ? View.VISIBLE : View.GONE);
         if (!hasText) {
@@ -2335,7 +2364,7 @@ public class TranslatorService extends Service {
         if (text == null || text.trim().isEmpty()) {
             return;
         }
-        speaker().speak(text, Speaker.Options.from(new Prefs(this), language), replace);
+        speaker().speak(text, Speaker.Options.from(this, language), replace);
     }
 
     /**
@@ -2345,7 +2374,7 @@ public class TranslatorService extends Service {
     private void warmVoice() {
         Prefs prefs = new Prefs(this);
         if (prefs.readAloud()) {
-            speaker().prepare(Speaker.Options.from(prefs, prefs.language()));
+            speaker().prepare(Speaker.Options.from(this, prefs.language()));
         }
     }
 
@@ -2428,6 +2457,7 @@ public class TranslatorService extends Service {
             cardSpeak = null;
             cardSummaryChip = null;
             cardFix = null;
+            cardReport = null;
             cardSpokenText = null;
             cardFullText = null;
             cardSummary = null;
@@ -2464,6 +2494,33 @@ public class TranslatorService extends Service {
 
     private static int clamp(int value, int min, int max) {
         return Math.max(min, Math.min(value, Math.max(min, max)));
+    }
+
+    /**
+     * ⚑ on the card: the first tap asks, the second sends the translation to the Best AI team
+     * (Google Play requires apps with AI to let people flag offensive output without leaving the app).
+     */
+    private void onCardReport() {
+        if (cardReport == null || cardFullText == null) {
+            return;
+        }
+        if ("⚑".contentEquals(cardReport.getText())) {
+            cardReport.setText("Report?");
+            toast("Tap \"Report?\" to send this translation to us for review, if it's offensive or wrong.");
+            return;
+        }
+        final String text = cardFullText;
+        final String engine = new Prefs(this).engine();
+        cardReport.setText("✓");
+        cardReport.setEnabled(false);
+        new Thread(() -> {
+            try {
+                Account.report(getApplicationContext(), "", text, engine);
+                toast("Thanks, the translation was reported. We'll review it.");
+            } catch (TranslateException e) {
+                toast("Couldn't send the report: " + e.getMessage());
+            }
+        }, "report").start();
     }
 
     private void toast(String message) {

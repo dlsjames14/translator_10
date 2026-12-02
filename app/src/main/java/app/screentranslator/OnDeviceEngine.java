@@ -135,7 +135,7 @@ final class OnDeviceEngine implements TranslationEngine {
         } catch (OutOfMemoryError e) {
             close();
             throw new TranslateException("The phone ran out of memory. Close some apps, or choose the smaller "
-                    + "model (E2B) in Screen Translator.", true);
+                    + "model (E2B) in Best AI Translator.", true);
         }
     }
 
@@ -167,7 +167,7 @@ final class OnDeviceEngine implements TranslationEngine {
         } catch (OutOfMemoryError e) {
             close();
             throw new TranslateException("The phone ran out of memory. Close some apps, or choose the smaller "
-                    + "model (E2B) in Screen Translator.", true);
+                    + "model (E2B) in Best AI Translator.", true);
         }
     }
 
@@ -297,7 +297,7 @@ final class OnDeviceEngine implements TranslationEngine {
         } catch (OutOfMemoryError e) {
             close();
             throw new TranslateException("The phone ran out of memory. Close some apps, or choose the smaller "
-                    + "model (E2B) in Screen Translator.", true);
+                    + "model (E2B) in Best AI Translator.", true);
         }
     }
 
@@ -316,7 +316,7 @@ final class OnDeviceEngine implements TranslationEngine {
         }
         File model = ModelStore.file(context, spec);
         if (!ModelStore.isReady(context, spec)) {
-            throw new TranslateException("The on-device AI isn't downloaded yet. Open Screen Translator and "
+            throw new TranslateException("The on-device AI isn't downloaded yet. Open Best AI Translator and "
                     + "tap Download under On-device AI.", true);
         }
         request.status.onStatus(listen ? "Starting the on-device AI's listening (a few seconds)…"

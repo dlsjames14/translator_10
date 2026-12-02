@@ -9,10 +9,12 @@ final class Prefs {
     static final String ENGINE_ON_DEVICE = "ondevice";
     static final String ENGINE_GEMINI = "gemini";
     static final String ENGINE_OPENAI = "openai";
+    static final String ENGINE_BEST = "bestai";      // Best AI: your tokens, through the Best AI server
 
     static final String VOICE_PHONE = "phone";
     static final String VOICE_AI = "gemini";        // natural Gemini voice (Google)
     static final String VOICE_OPENAI = "openai";    // natural ChatGPT voice (OpenAI)
+    static final String VOICE_BEST = "bestai";      // natural voice through Best AI (uses tokens)
 
     static final String DEFAULT_OPENAI_MODEL = "gpt-6-luna";
     static final String DEFAULT_GEMINI_MODEL = "gemini-3.1-flash-lite";
@@ -45,6 +47,14 @@ final class Prefs {
     private static final String KEY_ORIGINAL_ON = "original_on_by_default";
     private static final String KEY_AI_PAUSED_UNTIL = "ai_voice_paused_until";
     private static final String KEY_AI_PAUSED_FOR = "ai_voice_paused_for";
+    private static final String KEY_HOWTO_SHOWN = "howto_shown";
+    private static final String KEY_ACCOUNT_TOKEN = "account_token";
+    private static final String KEY_ACCOUNT_EMAIL = "account_email";
+    private static final String KEY_ACCOUNT_TOKENS = "account_tokens";
+    private static final String KEY_ACCOUNT_REF = "account_ref";
+    private static final String KEY_SIGNIN_VERIFIER = "signin_verifier";
+    private static final String KEY_SERVER_CONFIG = "server_config";
+    private static final String KEY_SERVER_OVERRIDE = "server_override";
 
     private final SharedPreferences store;
 
@@ -52,14 +62,15 @@ final class Prefs {
         store = context.getSharedPreferences(FILE, Context.MODE_PRIVATE);
     }
 
-    /** Which engine translates. Existing ChatGPT users keep ChatGPT; new users start on-device. */
+    /** Which engine translates. Existing ChatGPT users keep ChatGPT; new users start with Best AI. */
     String engine() {
-        String fallback = openAiKey().isEmpty() ? ENGINE_ON_DEVICE : ENGINE_OPENAI;
+        String fallback = openAiKey().isEmpty() ? ENGINE_BEST : ENGINE_OPENAI;
         String value = store.getString(KEY_ENGINE, fallback);
-        if (ENGINE_GEMINI.equals(value) || ENGINE_OPENAI.equals(value) || ENGINE_ON_DEVICE.equals(value)) {
+        if (ENGINE_GEMINI.equals(value) || ENGINE_OPENAI.equals(value) || ENGINE_ON_DEVICE.equals(value)
+                || ENGINE_BEST.equals(value)) {
             return value;
         }
-        return ENGINE_ON_DEVICE;
+        return ENGINE_BEST;
     }
 
     String openAiKey() {
@@ -172,10 +183,13 @@ final class Prefs {
         store.edit().putString(KEY_SPEECH_RATE, rate).apply();
     }
 
-    /** VOICE_PHONE (built-in voice), VOICE_AI (natural Gemini voice) or VOICE_OPENAI (natural OpenAI voice). */
+    /**
+     * VOICE_PHONE (built-in voice), VOICE_AI (natural Gemini voice), VOICE_OPENAI (natural OpenAI
+     * voice, own key) or VOICE_BEST (natural voice through Best AI, uses tokens).
+     */
     String voiceMode() {
         String value = store.getString(KEY_VOICE_MODE, VOICE_PHONE);
-        if (VOICE_AI.equals(value) || VOICE_OPENAI.equals(value)) {
+        if (VOICE_AI.equals(value) || VOICE_OPENAI.equals(value) || VOICE_BEST.equals(value)) {
             return value;
         }
         return VOICE_PHONE;
@@ -322,6 +336,86 @@ final class Prefs {
                 .putBoolean(KEY_SHOW_ORIGINAL, showOriginal)
                 .putBoolean(KEY_MOBILE_DATA, mobileData)
                 .apply();
+    }
+
+    /** The how-to-use pages were seen (they open by themselves once, after the setup guide). */
+    boolean howToShown() {
+        return store.getBoolean(KEY_HOWTO_SHOWN, false);
+    }
+
+    void setHowToShown() {
+        store.edit().putBoolean(KEY_HOWTO_SHOWN, true).apply();
+    }
+
+    // ----------------------------------------------------------------------------------------
+    // Best AI account (signed in with Google). The sign-in token lets this phone use the account's
+    // tokens; it stays in the app's private storage and is never shown.
+
+    String accountToken() {
+        return store.getString(KEY_ACCOUNT_TOKEN, "");
+    }
+
+    String accountEmail() {
+        return store.getString(KEY_ACCOUNT_EMAIL, "");
+    }
+
+    /** Tokens left, as last heard from the server (-1 if not known yet). */
+    long accountTokens() {
+        return store.getLong(KEY_ACCOUNT_TOKENS, -1);
+    }
+
+    /** The account's id for Google Play purchases (not personal; made up by the server). */
+    String accountRef() {
+        return store.getString(KEY_ACCOUNT_REF, "");
+    }
+
+    boolean signedIn() {
+        return !accountToken().isEmpty();
+    }
+
+    void setAccount(String token, String email, long tokens, String ref) {
+        store.edit()
+                .putString(KEY_ACCOUNT_TOKEN, token == null ? "" : token)
+                .putString(KEY_ACCOUNT_EMAIL, email == null ? "" : email)
+                .putLong(KEY_ACCOUNT_TOKENS, tokens)
+                .putString(KEY_ACCOUNT_REF, ref == null ? "" : ref)
+                .apply();
+    }
+
+    void setAccountTokens(long tokens) {
+        store.edit().putLong(KEY_ACCOUNT_TOKENS, tokens).apply();
+    }
+
+    void clearAccount() {
+        store.edit().remove(KEY_ACCOUNT_TOKEN).remove(KEY_ACCOUNT_EMAIL).remove(KEY_ACCOUNT_TOKENS)
+                .remove(KEY_ACCOUNT_REF).apply();
+    }
+
+    /** The secret half of a sign-in in progress (its hash went to the browser). */
+    String signInVerifier() {
+        return store.getString(KEY_SIGNIN_VERIFIER, "");
+    }
+
+    void setSignInVerifier(String verifier) {
+        store.edit().putString(KEY_SIGNIN_VERIFIER, verifier == null ? "" : verifier).apply();
+    }
+
+    /** The server's last settings (switches, packs, messages), as JSON. */
+    String serverConfig() {
+        return store.getString(KEY_SERVER_CONFIG, "");
+    }
+
+    void setServerConfig(String json) {
+        store.edit().putString(KEY_SERVER_CONFIG, json == null ? "" : json).apply();
+    }
+
+    /** For testing builds only: another server address. */
+    String serverOverride() {
+        return store.getString(KEY_SERVER_OVERRIDE, "");
+    }
+
+    void setServerOverride(String url) {
+        store.edit().putString(KEY_SERVER_OVERRIDE, url == null ? "" : url.trim()).apply();
     }
 
     private static String orDefault(String value, String fallback) {

@@ -50,12 +50,27 @@ final class Speaker {
         final String aiMood;
         final String openAiKey;
         final String openAiVoiceName;
+        final boolean bestAi;        // OpenAI's voices through the Best AI server, paid with tokens
+        final String accountToken;   // the Best AI sign-in (for bestAi)
+        final String serverUrl;      // the Best AI server (for bestAi)
+        final String appVersion;
 
         Options(String language, String rate, String voiceMode, String geminiKey, String aiModel, String aiVoiceName,
                 String aiMood, String openAiKey, String openAiVoiceName) {
+            this(language, rate, voiceMode, geminiKey, aiModel, aiVoiceName, aiMood, openAiKey, openAiVoiceName,
+                    "", "", "");
+        }
+
+        Options(String language, String rate, String voiceMode, String geminiKey, String aiModel, String aiVoiceName,
+                String aiMood, String openAiKey, String openAiVoiceName, String accountToken, String serverUrl,
+                String appVersion) {
             this.language = language == null ? "" : language;
             this.rate = rate;
-            this.openAi = Prefs.VOICE_OPENAI.equals(voiceMode);
+            this.bestAi = Prefs.VOICE_BEST.equals(voiceMode);
+            this.accountToken = accountToken == null ? "" : accountToken;
+            this.serverUrl = serverUrl == null ? "" : serverUrl;
+            this.appVersion = appVersion == null ? "" : appVersion;
+            this.openAi = bestAi || Prefs.VOICE_OPENAI.equals(voiceMode);
             this.aiVoice = openAi || Prefs.VOICE_AI.equals(voiceMode);
             this.geminiKey = geminiKey == null ? "" : geminiKey.trim();
             this.aiModel = aiModel;
@@ -72,14 +87,28 @@ final class Speaker {
                     prefs.openAiVoiceName());
         }
 
-        /** The key for the chosen AI voice. */
+        /** The settings, including the Best AI sign-in (for the Best AI voice). */
+        static Options from(Context context, String language) {
+            Prefs prefs = new Prefs(context);
+            String voiceMode = prefs.voiceMode();
+            if (Prefs.VOICE_BEST.equals(voiceMode) && !Account.config(context).voice) {
+                voiceMode = Prefs.VOICE_PHONE;   // switched off on the server
+            }
+            return new Options(language, prefs.speechRate(), voiceMode, prefs.geminiKey(),
+                    prefs.aiVoiceModel(), prefs.aiVoiceName(), prefs.aiVoiceMood(), prefs.openAiKey(),
+                    prefs.openAiVoiceName(), prefs.accountToken(),
+                    Account.available(context) ? Account.server(context) : "",
+                    String.valueOf(Account.appVersion(context)));
+        }
+
+        /** The key for the chosen AI voice (for Best AI: the sign-in). */
         String aiKey() {
-            return openAi ? openAiKey : geminiKey;
+            return bestAi ? accountToken : openAi ? openAiKey : geminiKey;
         }
 
         /** Which AI voice, for messages. */
         String aiName() {
-            return openAi ? "OpenAI (ChatGPT)" : "Gemini";
+            return bestAi ? "Best AI" : openAi ? "OpenAI (ChatGPT)" : "Gemini";
         }
 
         /** How the AI voice should sound, e.g. "warm, kind and friendly, speaking slowly". */
@@ -280,6 +309,12 @@ final class Speaker {
      * starts sooner. (For OpenAI's voice this opens the connection; it's kept open for a few minutes.)
      */
     void prepare(Options options) {
+        if (options.bestAi) {
+            if (!options.accountToken.isEmpty()) {
+                OpenAiSpeech.warmServer(options);
+            }
+            return;
+        }
         if (options.aiVoice && options.openAi && !options.openAiKey.isEmpty()
                 && (!options.openAiKey.equals(aiBlockedKey) || SystemClock.uptimeMillis() >= aiBlockedUntil)) {
             OpenAiSpeech.warm(options);
@@ -319,10 +354,13 @@ final class Speaker {
     private boolean aiAllowed(Options options) {
         String key = options.aiKey();
         if (key.isEmpty()) {
-            problem(options.openAi
-                    ? "To use the OpenAI (ChatGPT) voice, paste your OpenAI API key under Read aloud in the Screen "
+            problem(options.bestAi
+                    ? "To use the Best AI voice, sign in with Google in the Best AI Translator app. Using the phone "
+                    + "voice for now."
+                    : options.openAi
+                    ? "To use the OpenAI (ChatGPT) voice, paste your OpenAI API key under Read aloud in the Best AI "
                     + "Translator app. Using the phone voice for now."
-                    : "To use the natural AI voice, paste your free Gemini key under Read aloud in the Screen "
+                    : "To use the natural AI voice, paste your free Gemini key under Read aloud in the Best AI "
                     + "Translator app. Using the phone voice for now.");
             return false;
         }
@@ -364,8 +402,8 @@ final class Speaker {
                 @Override
                 public void onFirstSound(long delayMs) {
                     Options current = aiOptions;
-                    String by = current == null ? "" : current.openAi
-                            ? "OpenAI " + OpenAiSpeech.lastModel() : "Gemini " + current.aiModel;
+                    String by = current == null ? "" : current.bestAi ? "Best AI"
+                            : current.openAi ? "OpenAI " + OpenAiSpeech.lastModel() : "Gemini " + current.aiModel;
                     listener.onVoiceStarted(delayMs, by.trim());
                 }
             });
@@ -404,7 +442,8 @@ final class Speaker {
             aiBlockedKey = key;
             aiBlockedUntil = error.fatal ? Long.MAX_VALUE
                     : SystemClock.uptimeMillis() + Math.max(60_000L, error.retryAfterMs);
-            problem((openAi ? "OpenAI voice: " : "Natural AI voice: ") + error.getMessage()
+            problem((options != null && options.bestAi ? "Best AI voice: " : openAi ? "OpenAI voice: "
+                    : "Natural AI voice: ") + error.getMessage()
                     + " Using the phone voice " + (error.fatal ? "instead." : "for a minute."));
         }
         if (options != null) {
@@ -542,7 +581,7 @@ final class Speaker {
         }
         int result = tts.setLanguage(locale);
         if (result == TextToSpeech.LANG_MISSING_DATA || result == TextToSpeech.LANG_NOT_SUPPORTED) {
-            problem("This phone has no " + name + " voice installed yet. In the Screen Translator app, tap "
+            problem("This phone has no " + name + " voice installed yet. In the Best AI Translator app, tap "
                     + "\"Test voice\" to install one.", true);
             return false;
         }

@@ -75,7 +75,7 @@ final class GeminiEngine implements TranslationEngine {
     private String complete(String systemPrompt, String userText, String mediaType, String mediaBase64,
                             boolean jsonReply) throws TranslateException {
         if (apiKey == null || apiKey.isEmpty()) {
-            throw new TranslateException("Add your Gemini API key in the Screen Translator app first.", true);
+            throw new TranslateException("Add your Gemini API key in the Best AI Translator app first.", true);
         }
         // Optional extras; if this model rejects one, it's dropped and the request is sent again.
         boolean quickThinking = true;
@@ -192,13 +192,13 @@ final class GeminiEngine implements TranslationEngine {
 
         if (lower.contains("api key") && (reply.code == 400 || reply.code == 401 || reply.code == 403)) {
             return new TranslateException("Google didn't accept your Gemini API key. Create a free key at "
-                    + "aistudio.google.com/apikey and paste it into the Screen Translator app.", true);
+                    + "aistudio.google.com/apikey and paste it into the Best AI Translator app.", true);
         }
         switch (reply.code) {
             case 403:
                 return new TranslateException("Google refused this request (403)." + detail, true);
             case 404:
-                return new TranslateException("The Gemini model \"" + model + "\" wasn't found. In the Screen "
+                return new TranslateException("The Gemini model \"" + model + "\" wasn't found. In the Best AI "
                         + "Translator app, check the Gemini model name." + detail, true);
             case 429:
                 if (GeminiQuota.isDaily(reply.body)) {

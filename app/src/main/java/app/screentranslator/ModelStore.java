@@ -155,7 +155,7 @@ final class ModelStore {
                     + "; this phone has " + gb(free) + " free.");
         }
         DownloadManager.Request request = new DownloadManager.Request(Uri.parse(spec.url))
-                .setTitle("Screen Translator AI model")
+                .setTitle("Best AI Translator AI model")
                 .setDescription(spec.name + " (" + spec.sizeText() + ")")
                 .setNotificationVisibility(DownloadManager.Request.VISIBILITY_VISIBLE_NOTIFY_COMPLETED)
                 .setDestinationInExternalFilesDir(context, FOLDER, spec.fileName)

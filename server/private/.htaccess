@@ -1,0 +1,3 @@
+# This folder must never be reachable from the web. If it is inside public_html by mistake,
+# this blocks it on Apache/LiteSpeed — but please move it out of public_html.
+Require all denied
