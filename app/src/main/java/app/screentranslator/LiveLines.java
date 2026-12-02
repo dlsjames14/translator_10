@@ -75,13 +75,32 @@ final class LiveLines {
      * unfinished sentences that are gone from the screen, then the new lines in reading order.
      */
     List<Translation.Line> take(List<Translation.Line> lines, long now) {
+        return take(lines, now, key -> false);
+    }
+
+    /** What the phone read on screen: is this text there more often than before (a new message)? */
+    interface Repeats {
+        boolean isNew(String key);
+    }
+
+    /**
+     * Like {@link #take(List, long)}, but text that's already on the panel is kept when the screen
+     * shows it more often than before: someone wrote the same words again (e.g. a second "ok").
+     */
+    List<Translation.Line> take(List<Translation.Line> lines, long now, Repeats repeats) {
         List<Translation.Line> fresh = new ArrayList<>();
         Set<String> stillThere = new HashSet<>();
+        Set<String> repeatedNow = new HashSet<>();
         for (Translation.Line line : lines) {
             String original = line.original.isEmpty() ? line.translation : line.original;
             String key = Translation.normalize(original);
-            if (key.isEmpty() || (skipRepeats && alreadyShown(key))) {
+            if (key.isEmpty()) {
                 continue;
+            }
+            if (skipRepeats && alreadyShown(key)) {
+                if (!repeats.isNew(key) || !repeatedNow.add(key)) {
+                    continue;   // the same text seen again (it moved, or was read again)
+                }
             }
             boolean sameLanguage = !line.original.isEmpty() && key.equals(Translation.normalize(line.translation));
             if (sameLanguage) {

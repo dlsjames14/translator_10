@@ -2,8 +2,10 @@ package app.screentranslator;
 
 import java.util.ArrayList;
 import java.util.Collections;
+import java.util.HashMap;
 import java.util.List;
 import java.util.Locale;
+import java.util.Map;
 import java.util.Set;
 
 /** Small types and helpers shared by all translation engines. */
@@ -85,6 +87,25 @@ final class Translation {
         final boolean waitForSentences;
         /** Told the original text as soon as it's known, before the translation (to show it in progress). */
         Reading reading = originals -> { };
+        /**
+         * Live mode: how often each text appeared on the screen before (as read on the phone). Used
+         * with {@link #screenCounts} to tell a NEW message from an old one with the same words (e.g. a
+         * second "ok" in a chat). Never null.
+         */
+        Map<String, Integer> earlierCounts = Collections.emptyMap();
+        /** Live mode: how often each text is on this screenshot (set when the phone reads it), or null. */
+        volatile Map<String, Integer> screenCounts;
+
+        /** True if this text is on screen more often than before: a new message that repeats older words. */
+        boolean newRepeat(String key) {
+            Map<String, Integer> now = screenCounts;
+            if (now == null || key.isEmpty()) {
+                return false;
+            }
+            Integer count = now.get(key);
+            Integer before = earlierCounts.get(key);
+            return count != null && count > (before == null ? 0 : before);
+        }
 
         Request(String language, boolean showOriginal, StatusListener status) {
             this(language, showOriginal, status, null, null, null, null);
@@ -106,6 +127,19 @@ final class Translation {
         List<TranslationMemory.Entry> history(int maxItems, int maxChars) {
             return memory.recent(maxItems, maxChars, HISTORY_MAX_AGE_MS, shownKeys);
         }
+    }
+
+    /** How often each text (by its {@link #normalize} key) appears among the blocks read on a screen. */
+    static Map<String, Integer> countKeys(List<String> blocks) {
+        Map<String, Integer> counts = new HashMap<>();
+        for (String block : blocks) {
+            String key = normalize(block);
+            if (!key.isEmpty()) {
+                Integer count = counts.get(key);
+                counts.put(key, count == null ? 1 : count + 1);
+            }
+        }
+        return counts;
     }
 
     /** Receives the text being translated, before its translation is ready. Called on the background thread. */

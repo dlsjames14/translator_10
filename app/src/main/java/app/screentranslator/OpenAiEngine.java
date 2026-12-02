@@ -68,7 +68,7 @@ final class OpenAiEngine implements TranslationEngine {
 
     private String transcribe(byte[] wav, String context) throws TranslateException {
         if (apiKey == null || apiKey.isEmpty()) {
-            throw new TranslateException("Add your OpenAI API key in the Best AI Translator app first.", true);
+            throw new TranslateException("Add your OpenAI API key in the Screen Translator app first.", true);
         }
         String[] fields = context.isEmpty()
                 ? new String[]{"model", TRANSCRIBE_MODEL, "response_format", "json"}
@@ -116,7 +116,7 @@ final class OpenAiEngine implements TranslationEngine {
     private String complete(String systemPrompt, String userText, String jpegBase64, boolean jsonReply)
             throws TranslateException {
         if (apiKey == null || apiKey.isEmpty()) {
-            throw new TranslateException("Add your OpenAI API key in the Best AI Translator app first.", true);
+            throw new TranslateException("Add your OpenAI API key in the Screen Translator app first.", true);
         }
         String imageUrl = jpegBase64 == null ? null : "data:image/jpeg;base64," + jpegBase64;
         boolean fastReasoning = true;
@@ -204,12 +204,12 @@ final class OpenAiEngine implements TranslationEngine {
         String detail = message.isEmpty() ? "" : "\n\nOpenAI says: " + message;
         switch (reply.code) {
             case 401:
-                return new TranslateException("OpenAI didn't accept your API key. Open the Best AI Translator app "
+                return new TranslateException("OpenAI didn't accept your API key. Open the Screen Translator app "
                         + "and paste the key again.", true);
             case 403:
                 return new TranslateException("Your OpenAI account isn't allowed to use this model." + detail, true);
             case 404:
-                return new TranslateException("The AI model \"" + model + "\" wasn't found. In the Best AI "
+                return new TranslateException("The AI model \"" + model + "\" wasn't found. In the Screen "
                         + "Translator app, check the ChatGPT model name." + detail, true);
             case 429:
                 if (code.contains("insufficient_quota")) {

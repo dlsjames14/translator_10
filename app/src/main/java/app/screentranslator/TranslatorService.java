@@ -54,8 +54,10 @@ import android.widget.Toast;
 import java.nio.ByteBuffer;
 import java.util.ArrayDeque;
 import java.util.ArrayList;
+import java.util.HashMap;
 import java.util.List;
 import java.util.Locale;
+import java.util.Map;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
@@ -95,7 +97,8 @@ public class TranslatorService extends Service {
     private static final long LIVE_MIN_INTERVAL_MS = 1500;    // at most one request this often
     private static final long LIVE_MAX_INTERVAL_MS = 8000;    // slowest pace when nothing new turns up
     private static final long LIVE_ERROR_BACKOFF_MS = 6000;
-    private static final long LIVE_AUTO_PAUSE_MS = 20 * 60 * 1000L;
+    private static final long LIVE_IDLE_PAUSE_MS = 10 * 60 * 1000L;   // pause after this long without new text
+    private static final long LIVE_QUIET_MS = 2000;           // a change after this long a still screen: react fast
     private static final int LIVE_SAMPLES = 40000;            // pixels compared per check
     private static final int LIVE_PIXEL_DIFF = 28;            // brightness change that counts as "different"
     private static final float LIVE_BIG_CHANGE = 0.05f;       // 5% of the area: e.g. scrolled to new content
@@ -129,6 +132,16 @@ public class TranslatorService extends Service {
         final List<Translation.Line> pending = new ArrayList<>();               // waiting to be summarized
         final ArrayDeque<String> summaries = new ArrayDeque<>();
         long lastNewLineAt;
+        long lastNewTextAt;   // when the panel last got new text (Live pauses itself after a long quiet)
+        // The most times each text was on the screen at once, this session: more than that means a
+        // new message that repeats older words (e.g. a second "ok"). Scrolling back to old messages
+        // doesn't go above it, so they aren't translated twice.
+        final Map<String, Integer> countsMost = new java.util.LinkedHashMap<String, Integer>(256, 0.75f, true) {
+            @Override
+            protected boolean removeEldestEntry(Map.Entry<String, Integer> eldest) {
+                return size() > 3000;
+            }
+        };
         int[] currentSig;     // what the area looks like now
         int[] sentSig;        // what it looked like when last translated
         int lastFrameChecked = -1;
@@ -187,7 +200,6 @@ public class TranslatorService extends Service {
     private TextView cardTitle;
     private TextView cardBody;
     private TextView cardCopy;
-    private TextView cardReport;          // ⚑: report an offensive or wrong translation
     private TextView cardSummaryChip;
     private String cardLanguage = Prefs.DEFAULT_LANGUAGE;
     private int requestId;
@@ -214,6 +226,7 @@ public class TranslatorService extends Service {
     // Live mode
     private LiveSession live;
     private LivePanel livePanel;
+    private boolean coverNoteShown;   // told (once per run) that text under the panel can't be read
     private final Runnable liveTick = new Runnable() {
         @Override
         public void run() {
@@ -284,7 +297,7 @@ public class TranslatorService extends Service {
         removeOverlays();
         releaseCapture();
         if (data == null) {
-            toast("Screen capture permission was missing. Open Best AI Translator and tap Start again.");
+            toast("Screen capture permission was missing. Open Screen Translator and tap Start again.");
             shutdown();
             return;
         }
@@ -312,7 +325,7 @@ public class TranslatorService extends Service {
     private void goForeground() {
         NotificationManager notifications = getSystemService(NotificationManager.class);
         NotificationChannel channel = new NotificationChannel(
-                CHANNEL_ID, "Best AI Translator", NotificationManager.IMPORTANCE_LOW);
+                CHANNEL_ID, "Screen Translator", NotificationManager.IMPORTANCE_LOW);
         channel.setDescription("Shown while the translator bubble is on");
         notifications.createNotificationChannel(channel);
 
@@ -325,7 +338,7 @@ public class TranslatorService extends Service {
 
         Notification notification = new Notification.Builder(this, CHANNEL_ID)
                 .setSmallIcon(R.drawable.ic_translate)
-                .setContentTitle("Best AI Translator is on")
+                .setContentTitle("Screen Translator is on")
                 .setContentText("Tap the bubble in any app to translate.")
                 .setContentIntent(openApp)
                 .setOngoing(true)
@@ -390,7 +403,7 @@ public class TranslatorService extends Service {
             public void onStop() {
                 // The user tapped "Stop sharing" in the status bar, or Android ended it.
                 if (projection == session) {
-                    toast("Screen sharing ended, so Best AI Translator turned off.");
+                    toast("Screen sharing ended, so Screen Translator turned off.");
                     shutdown();
                 }
             }
@@ -401,7 +414,7 @@ public class TranslatorService extends Service {
         captureHeight = size.y;
         captureDpi = ui.getResources().getDisplayMetrics().densityDpi;
         reader = newReader(captureWidth, captureHeight);
-        virtualDisplay = session.createVirtualDisplay("BestAiTranslator", captureWidth, captureHeight, captureDpi,
+        virtualDisplay = session.createVirtualDisplay("ScreenTranslator", captureWidth, captureHeight, captureDpi,
                 DisplayManager.VIRTUAL_DISPLAY_FLAG_AUTO_MIRROR, reader.getSurface(), null, main);
     }
 
@@ -780,7 +793,7 @@ public class TranslatorService extends Service {
                 cardStatus(id), memory.copy(), null, null, null);
         request.reading = texts -> main.post(() -> showCardReading(id, texts));
         warmVoice();
-        final CountDownLatch previewDone = startPreview(shot, settings, request.reading);
+        final CountDownLatch previewDone = startPreview(shot, settings, request);
         worker.execute(() -> {
             String text;
             boolean ok;
@@ -948,8 +961,11 @@ public class TranslatorService extends Service {
         LiveSession session = new LiveSession(whole, whole ? wholeScreenRegion() : new Rect(area), new Point(screen));
         long now = SystemClock.uptimeMillis();
         session.startedAt = now;
+        session.lastNewTextAt = now;
         session.lastChangeAt = now;   // lets the screen settle after the selection layer is gone
-        session.panelAtBottom = whole || area.centerY() < screen.y / 2;
+        // The panel goes where it hides the least: for the whole screen at the top, because new chat
+        // messages, subtitles and captions appear at the bottom (text under the panel can't be read).
+        session.panelAtBottom = !whole && area.centerY() < screen.y / 2;
         Prefs prefs = new Prefs(this);
         EngineSettings settings = new EngineSettings(prefs);
         session.minInterval = settings.liveMinIntervalMs();
@@ -1014,22 +1030,6 @@ public class TranslatorService extends Service {
             @Override
             public void onCopy(CharSequence text) {
                 copyToClipboard(text);
-            }
-
-            @Override
-            public void onReport(CharSequence original, CharSequence translation) {
-                if (!Account.available(TranslatorService.this)) {
-                    return;
-                }
-                final String engine = new Prefs(TranslatorService.this).engine();
-                new Thread(() -> {
-                    try {
-                        Account.report(getApplicationContext(), original.toString(), translation.toString(), engine);
-                        toast("Thanks, this line was reported. We'll review it.");
-                    } catch (TranslateException e) {
-                        toast("Couldn't send the report: " + e.getMessage());
-                    }
-                }, "report").start();
             }
 
             @Override
@@ -1157,14 +1157,14 @@ public class TranslatorService extends Service {
 
     /** The microphone permission is missing: open the app to ask for it. */
     private void askForMicrophone() {
-        toast("To translate audio, allow Best AI Translator to record audio. Opening the app…");
+        toast("To translate audio, allow Screen Translator to record audio. Opening the app…");
         Intent open = new Intent(this, MainActivity.class)
                 .setAction(MainActivity.ACTION_ASK_MICROPHONE)
                 .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
         try {
             startActivity(open);
         } catch (RuntimeException e) {
-            toast("Open Best AI Translator and tap \"Allow listening\" under Audio translation.");
+            toast("Open Screen Translator and tap \"Allow listening\" under Audio translation.");
         }
     }
 
@@ -1294,6 +1294,7 @@ public class TranslatorService extends Service {
         long now = SystemClock.uptimeMillis();
         session.paused = false;
         session.startedAt = now;
+        session.lastNewTextAt = now;
         session.lastChangeAt = now;
         session.interval = session.minInterval;
         session.nextAllowedAt = 0;
@@ -1317,19 +1318,26 @@ public class TranslatorService extends Service {
             return;
         }
         long now = SystemClock.uptimeMillis();
-        if (now - session.startedAt > LIVE_AUTO_PAUSE_MS) {
-            pauseLive("Paused after 20 minutes to save your OpenAI credit. Tap Resume to keep going.");
+        if (now - Math.max(session.startedAt, session.lastNewTextAt) > LIVE_IDLE_PAUSE_MS) {
+            pauseLive("Paused: no new text for 10 minutes. Tap ▶ to keep going.");
             return;
         }
         if (session.audioSource != 0) {
             tickAudio(session, now);
             return;
         }
+        noteIfPanelCovers(session);
 
         if (latestFrame != null && frameCount != session.lastFrameChecked) {
             session.lastFrameChecked = frameCount;
             int[] signature = signature(latestFrame, session, overlayRects());
             if (signature != null && (session.currentSig == null || isChange(session.currentSig, signature))) {
+                if (now - session.lastChangeAt >= LIVE_QUIET_MS) {
+                    // The screen was still and now changed (a new message, a new subtitle): that's
+                    // probably new text, so don't keep the slow pace from earlier quiet checks.
+                    session.interval = session.minInterval;
+                    session.nextAllowedAt = Math.min(session.nextAllowedAt, session.sentAt + session.minInterval);
+                }
                 session.currentSig = signature;
                 session.lastChangeAt = now;
             }
@@ -1396,8 +1404,9 @@ public class TranslatorService extends Service {
                 liveStatus(session), memory.copy(), session.lines.shownForAi(), session.lines.shownKeys(),
                 session.lines.waitForSentences ? session.lines.waitingLines() : null);
         request.reading = texts -> main.post(() -> showReading(session, texts));
+        request.earlierCounts = new HashMap<>(session.countsMost);
         warmVoice();
-        final CountDownLatch previewDone = startPreview(shot, settings, request.reading);
+        final CountDownLatch previewDone = startPreview(shot, settings, request);
         worker.execute(() -> {
             List<Translation.Line> lines = null;
             TranslateException problem = null;
@@ -1413,8 +1422,32 @@ public class TranslatorService extends Service {
             }
             final List<Translation.Line> result = lines;
             final TranslateException failure = problem;
-            main.post(() -> onLiveResult(session, result, failure, settings.showOriginal));
+            main.post(() -> onLiveResult(session, result, failure, settings.showOriginal, request));
         });
+    }
+
+    /**
+     * Once per run: if the panel hides a good part of the watched area, say so. Text under the panel
+     * can't be read (the panel itself is left out of the screenshot), so new lines appearing there
+     * would seem to be skipped.
+     */
+    private void noteIfPanelCovers(LiveSession session) {
+        if (coverNoteShown || livePanel == null || session.region == null) {
+            return;
+        }
+        List<Rect> panel = new ArrayList<>(1);
+        addScreenRect(panel, livePanel.root);
+        if (panel.isEmpty()) {
+            return;   // not laid out yet
+        }
+        Rect overlap = new Rect(panel.get(0));
+        long area = (long) session.region.width() * session.region.height();
+        if (area > 0 && overlap.intersect(session.region)
+                && (long) overlap.width() * overlap.height() > area * 15 / 100) {
+            coverNoteShown = true;
+            livePanel.addNote("Text under this panel can't be read. If new lines appear there (e.g. the newest "
+                    + "chat messages), tap ⇅ to move the panel to the other end.");
+        }
     }
 
     /**
@@ -1422,7 +1455,7 @@ public class TranslatorService extends Service {
      * second), so it can be shown while the AI translates it. The on-device engine reads the text
      * itself and reports it. Returns when the screenshot is free again (null if no preview runs).
      */
-    private CountDownLatch startPreview(final Bitmap shot, EngineSettings settings, Translation.Reading reading) {
+    private CountDownLatch startPreview(final Bitmap shot, EngineSettings settings, Translation.Request request) {
         if (Prefs.ENGINE_ON_DEVICE.equals(settings.engine)) {
             return null;
         }
@@ -1431,8 +1464,9 @@ public class TranslatorService extends Service {
             previewWorker.execute(() -> {
                 try {
                     List<String> texts = previewReader.read(shot);
+                    request.screenCounts = Translation.countKeys(texts);
                     if (!texts.isEmpty()) {
-                        reading.onReading(texts);
+                        request.reading.onReading(texts);
                     }
                 } catch (TranslateException | RuntimeException | LinkageError ignored) {
                     // Only a preview: the translation itself doesn't depend on it.
@@ -1500,6 +1534,11 @@ public class TranslatorService extends Service {
 
     private void onLiveResult(LiveSession session, List<Translation.Line> lines, TranslateException failure,
                               boolean showOriginal) {
+        onLiveResult(session, lines, failure, showOriginal, null);
+    }
+
+    private void onLiveResult(LiveSession session, List<Translation.Line> lines, TranslateException failure,
+                              boolean showOriginal, Translation.Request request) {
         if (live != session || livePanel == null) {
             return;   // Live was stopped or restarted meanwhile
         }
@@ -1525,8 +1564,18 @@ public class TranslatorService extends Service {
         }
         session.lastError = null;
 
-        // Keep only what's new; unfinished sentences wait for the rest (see LiveLines).
-        List<Translation.Line> fresh = session.lines.take(lines, now);
+        // Keep only what's new; unfinished sentences wait for the rest (see LiveLines). Text that's
+        // already on the panel stays out, unless the screen shows it more often than before.
+        List<Translation.Line> fresh = request == null ? session.lines.take(lines, now)
+                : session.lines.take(lines, now, request::newRepeat);
+        if (request != null && request.screenCounts != null) {
+            for (Map.Entry<String, Integer> entry : request.screenCounts.entrySet()) {
+                Integer most = session.countsMost.get(entry.getKey());
+                if (most == null || most < entry.getValue()) {
+                    session.countsMost.put(entry.getKey(), entry.getValue());
+                }
+            }
+        }
         if (fresh.isEmpty()) {
             // Nothing new (e.g. an animation changed the screen): check less often for a while.
             session.interval = Math.min(session.interval * 2, session.maxInterval);
@@ -1568,6 +1617,7 @@ public class TranslatorService extends Service {
         if (lines.isEmpty()) {
             return;
         }
+        session.lastNewTextAt = now;
         if (session.summaryMode) {
             session.pending.addAll(lines);   // summarized together once a few sentences have come
             session.lastNewLineAt = now;
@@ -2025,7 +2075,7 @@ public class TranslatorService extends Service {
                     boolean turnOff = moved && overCloseTarget;
                     hideCloseTarget();
                     if (turnOff) {
-                        toast("Best AI Translator is off. Open the app to start it again.");
+                        toast("Screen Translator is off. Open the app to start it again.");
                         shutdown();
                     } else if (moved) {
                         keepBubbleOnScreen(true);
@@ -2144,14 +2194,14 @@ public class TranslatorService extends Service {
         header.addView(cardSummaryChip, summaryParams);
 
         cardFix = chip("Open app", dark);
-        cardFix.setTooltipText("Open Best AI Translator to fix this");
+        cardFix.setTooltipText("Open Screen Translator to fix this");
         cardFix.setOnClickListener(v -> {
             hideCard();
             Intent open = new Intent(this, MainActivity.class).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
             try {
                 startActivity(open);
             } catch (RuntimeException e) {
-                toast("Open Best AI Translator from your home screen.");
+                toast("Open Screen Translator from your home screen.");
             }
         });
         cardFix.setVisibility(View.GONE);
@@ -2167,15 +2217,6 @@ public class TranslatorService extends Service {
                 ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
         copyParams.leftMargin = dp(8);
         header.addView(cardCopy, copyParams);
-
-        cardReport = chip("⚑", dark);
-        cardReport.setContentDescription("Report this translation");
-        cardReport.setTooltipText("Report an offensive or wrong translation");
-        cardReport.setOnClickListener(v -> onCardReport());
-        LinearLayout.LayoutParams reportParams = new LinearLayout.LayoutParams(
-                ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
-        reportParams.leftMargin = dp(8);
-        header.addView(cardReport, reportParams);
 
         TextView close = chip("✕", dark);
         close.setContentDescription("Close");
@@ -2212,7 +2253,6 @@ public class TranslatorService extends Service {
         cardTitle.setText(("Translating to " + language + "…").toUpperCase(Locale.ROOT));
         cardBody.setText("Reading the text on your screen…");
         cardCopy.setVisibility(View.GONE);
-        cardReport.setVisibility(View.GONE);
         cardSpeak.setVisibility(View.GONE);
         cardSummaryChip.setVisibility(View.GONE);
         cardFix.setVisibility(View.GONE);
@@ -2233,8 +2273,6 @@ public class TranslatorService extends Service {
         cardSummary = null;
         cardSummarizing = false;
         cardCopy.setVisibility(success ? View.VISIBLE : View.GONE);
-        cardReport.setVisibility(hasText && Account.available(this) ? View.VISIBLE : View.GONE);
-        cardReport.setText("⚑");
         cardSpeak.setVisibility(hasText ? View.VISIBLE : View.GONE);
         cardSummaryChip.setVisibility(hasText ? View.VISIBLE : View.GONE);
         if (!hasText) {
@@ -2364,7 +2402,7 @@ public class TranslatorService extends Service {
         if (text == null || text.trim().isEmpty()) {
             return;
         }
-        speaker().speak(text, Speaker.Options.from(this, language), replace);
+        speaker().speak(text, Speaker.Options.from(new Prefs(this), language), replace);
     }
 
     /**
@@ -2374,7 +2412,7 @@ public class TranslatorService extends Service {
     private void warmVoice() {
         Prefs prefs = new Prefs(this);
         if (prefs.readAloud()) {
-            speaker().prepare(Speaker.Options.from(this, prefs.language()));
+            speaker().prepare(Speaker.Options.from(prefs, prefs.language()));
         }
     }
 
@@ -2457,7 +2495,6 @@ public class TranslatorService extends Service {
             cardSpeak = null;
             cardSummaryChip = null;
             cardFix = null;
-            cardReport = null;
             cardSpokenText = null;
             cardFullText = null;
             cardSummary = null;
@@ -2494,33 +2531,6 @@ public class TranslatorService extends Service {
 
     private static int clamp(int value, int min, int max) {
         return Math.max(min, Math.min(value, Math.max(min, max)));
-    }
-
-    /**
-     * ⚑ on the card: the first tap asks, the second sends the translation to the Best AI team
-     * (Google Play requires apps with AI to let people flag offensive output without leaving the app).
-     */
-    private void onCardReport() {
-        if (cardReport == null || cardFullText == null) {
-            return;
-        }
-        if ("⚑".contentEquals(cardReport.getText())) {
-            cardReport.setText("Report?");
-            toast("Tap \"Report?\" to send this translation to us for review, if it's offensive or wrong.");
-            return;
-        }
-        final String text = cardFullText;
-        final String engine = new Prefs(this).engine();
-        cardReport.setText("✓");
-        cardReport.setEnabled(false);
-        new Thread(() -> {
-            try {
-                Account.report(getApplicationContext(), "", text, engine);
-                toast("Thanks, the translation was reported. We'll review it.");
-            } catch (TranslateException e) {
-                toast("Couldn't send the report: " + e.getMessage());
-            }
-        }, "report").start();
     }
 
     private void toast(String message) {

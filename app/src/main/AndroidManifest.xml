@@ -20,7 +20,7 @@
     <application
         android:allowBackup="false"
         android:icon="@mipmap/ic_launcher"
-        android:label="Best AI Translator"
+        android:label="Screen Translator"
         android:supportsRtl="true"
         android:theme="@style/AppTheme">
 
@@ -43,25 +43,6 @@
         <activity
             android:name=".WelcomeActivity"
             android:exported="false" />
-
-        <!-- "How to use": the directions, shown once after the guide and from the main screen. -->
-        <activity
-            android:name=".HowToActivity"
-            android:exported="false" />
-
-        <!-- Where the browser comes back after "Sign in with Google" (bestaitranslator://signin?code=…).
-             The code is useless without the secret this app kept, so other apps can't misuse it. -->
-        <activity
-            android:name=".SignInActivity"
-            android:exported="true"
-            android:excludeFromRecents="true">
-            <intent-filter>
-                <action android:name="android.intent.action.VIEW" />
-                <category android:name="android.intent.category.DEFAULT" />
-                <category android:name="android.intent.category.BROWSABLE" />
-                <data android:scheme="bestaitranslator" android:host="signin" />
-            </intent-filter>
-        </activity>
 
         <service
             android:name=".TranslatorService"

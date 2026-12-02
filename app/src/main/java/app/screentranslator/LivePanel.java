@@ -2,9 +2,11 @@ package app.screentranslator;
 
 import android.content.Context;
 import android.graphics.Typeface;
+import android.os.SystemClock;
 import android.text.TextUtils;
 import android.util.TypedValue;
 import android.view.Gravity;
+import android.view.MotionEvent;
 import android.view.View;
 import android.view.ViewGroup;
 import android.widget.LinearLayout;
@@ -39,14 +41,7 @@ final class LivePanel {
 
         /** Switch between every line and short summaries. */
         void onSummaryToggle();
-
-        /** A line was long-pressed twice: report it as offensive or wrong. */
-        default void onReport(CharSequence original, CharSequence translation) {
-        }
     }
-
-    private View lastPressed;      // a second long-press on the same line soon after reports it
-    private long lastPressedAt;
 
     private static final int MAX_ITEMS = 150;
 
@@ -65,6 +60,21 @@ final class LivePanel {
     private LinearLayout progress;   // the "in progress" part, kept at the bottom
     private final LinearLayout items;
     private final ScrollView scroll;
+    private final TextView jumpChip;   // "↓ New lines": shown while you're reading further up
+
+    // Scrolling: new lines keep the list at the bottom, unless you scrolled up to read. Then it stays
+    // where you are, and goes back to the newest lines after IDLE_RETURN_MS without touching it.
+    private static final long IDLE_RETURN_MS = 2 * 60 * 1000L;
+    private static final long FLING_MS = 1500;   // a fling keeps scrolling a moment after the finger lifts
+    private boolean following = true;
+    private boolean touching;
+    private long lastTouchAt;
+    private int unseen;                // new lines added while you were reading further up
+    private final Runnable backToNewest = () -> {
+        if (!touching) {
+            follow();
+        }
+    };
 
     LivePanel(Context context, String language, Actions actions) {
         this.context = context;
@@ -138,7 +148,20 @@ final class LivePanel {
                 ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
 
         // Running list of translations.
-        scroll = new ScrollView(context);
+        scroll = new ScrollView(context) {
+            @Override
+            public boolean dispatchTouchEvent(MotionEvent event) {
+                onTouched(event);   // sees every touch, also taps on lines
+                return super.dispatchTouchEvent(event);
+            }
+        };
+        scroll.setOnScrollChangeListener((view, x, y, oldX, oldY) -> {
+            if (atBottom()) {
+                setFollowing(true);
+            } else if (touching || SystemClock.uptimeMillis() - lastTouchAt < FLING_MS) {
+                setFollowing(false);   // you scrolled up to read: don't jump away from it
+            }
+        });
         items = new LinearLayout(context);
         items.setOrientation(LinearLayout.VERTICAL);
         items.setPadding(0, 0, dp(6), dp(4));
@@ -148,6 +171,22 @@ final class LivePanel {
                 ViewGroup.LayoutParams.MATCH_PARENT, 0, 1f);
         scrollParams.topMargin = dp(6);
         root.addView(scroll, scrollParams);
+        // Keep the newest lines in view whenever the list grows (while following).
+        items.addOnLayoutChangeListener((view, left, top, right, bottom, oldLeft, oldTop, oldRight, oldBottom) -> {
+            if (following && bottom - top != oldBottom - oldTop) {
+                scroll.post(this::scrollToNewest);
+            }
+        });
+
+        jumpChip = chip("↓ New lines");
+        jumpChip.setVisibility(View.GONE);
+        describe(jumpChip, "Go to the newest lines");
+        jumpChip.setOnClickListener(v -> follow());
+        LinearLayout.LayoutParams jumpParams = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        jumpParams.gravity = Gravity.CENTER_HORIZONTAL;
+        jumpParams.topMargin = dp(4);
+        root.addView(jumpChip, jumpParams);
 
         empty = new TextView(context);
         empty.setText("Watching for new text. Anything that isn't in " + language
@@ -242,7 +281,9 @@ final class LivePanel {
                 ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
         params.topMargin = dp(8);
         items.addView(progress, params);
-        scroll.post(() -> scroll.fullScroll(View.FOCUS_DOWN));
+        if (following) {
+            scroll.post(this::scrollToNewest);
+        }
     }
 
     private TextView progressLabel(String text, int color) {
@@ -309,7 +350,7 @@ final class LivePanel {
         final CharSequence copyText = summary + "\n\n" + lines;
         entry.setOnClickListener(v -> actions.onSpeak(summary));
         entry.setOnLongClickListener(v -> {
-            longPress(v, copyText, lines, summary);
+            actions.onCopy(copyText);
             return true;
         });
         LinearLayout.LayoutParams params = new LinearLayout.LayoutParams(
@@ -342,9 +383,8 @@ final class LivePanel {
             final CharSequence copyText = line.translation;
             final CharSequence spoken = line.translation;
             entry.setOnClickListener(v -> actions.onSpeak(spoken));
-            final String original = line.original;
             entry.setOnLongClickListener(v -> {
-                longPress(v, copyText, original, line.translation);
+                actions.onCopy(copyText);
                 return true;
             });
             items.addView(entry);
@@ -365,23 +405,11 @@ final class LivePanel {
         trimAndScroll();
     }
 
-    /** Long-press copies; a second long-press on the same line within a few seconds reports it. */
-    private void longPress(View view, CharSequence copyText, CharSequence original, CharSequence translation) {
-        long now = android.os.SystemClock.uptimeMillis();
-        if (view == lastPressed && now - lastPressedAt < 6000) {
-            lastPressed = null;
-            actions.onReport(original, translation);
-            return;
-        }
-        lastPressed = view;
-        lastPressedAt = now;
-        actions.onCopy(copyText);
-    }
-
     void clear() {
         items.removeAllViews();
         progress = null;
         items.addView(empty);
+        setFollowing(true);
         scroll.scrollTo(0, 0);
     }
 
@@ -400,10 +428,75 @@ final class LivePanel {
 
     private void trimAndScroll() {
         keepProgressLast();
+        int removedHeight = 0;
         while (items.getChildCount() > MAX_ITEMS) {
+            View oldest = items.getChildAt(0);
+            ViewGroup.LayoutParams params = oldest.getLayoutParams();
+            removedHeight += oldest.getHeight() + (params instanceof ViewGroup.MarginLayoutParams
+                    ? ((ViewGroup.MarginLayoutParams) params).topMargin
+                    + ((ViewGroup.MarginLayoutParams) params).bottomMargin : 0);
             items.removeViewAt(0);
         }
-        scroll.post(() -> scroll.fullScroll(View.FOCUS_DOWN));
+        if (following) {
+            scroll.post(this::scrollToNewest);
+        } else {
+            if (removedHeight > 0) {
+                scroll.scrollBy(0, -removedHeight);   // the lines you're reading stay where they are
+            }
+            unseen++;
+            jumpChip.setText(unseen == 1 ? "↓ New lines" : "↓ New lines (" + unseen + ")");
+            jumpChip.setVisibility(View.VISIBLE);
+        }
+    }
+
+    /** Back to the newest lines, and keep following them. */
+    private void follow() {
+        setFollowing(true);
+        scrollToNewest();
+    }
+
+    private void setFollowing(boolean on) {
+        if (following == on) {
+            return;
+        }
+        following = on;
+        if (on) {
+            unseen = 0;
+            jumpChip.setVisibility(View.GONE);
+            scroll.removeCallbacks(backToNewest);
+        }
+    }
+
+    private void scrollToNewest() {
+        View content = scroll.getChildAt(0);
+        if (content != null) {
+            scroll.scrollTo(0, content.getHeight());   // (a ScrollView stops at the end by itself)
+        }
+    }
+
+    private boolean atBottom() {
+        View content = scroll.getChildAt(0);
+        return content == null
+                || content.getHeight() - (scroll.getScrollY() + scroll.getHeight()) <= dp(24);
+    }
+
+    /** Any touch on the list: remember it; after a while without touches, go back to the newest lines. */
+    private void onTouched(MotionEvent event) {
+        switch (event.getActionMasked()) {
+            case MotionEvent.ACTION_DOWN:
+                touching = true;
+                scroll.removeCallbacks(backToNewest);
+                break;
+            case MotionEvent.ACTION_UP:
+            case MotionEvent.ACTION_CANCEL:
+                touching = false;
+                lastTouchAt = SystemClock.uptimeMillis();
+                scroll.removeCallbacks(backToNewest);
+                scroll.postDelayed(backToNewest, IDLE_RETURN_MS);
+                break;
+            default:
+                break;
+        }
     }
 
     private TextView chip(String label) {

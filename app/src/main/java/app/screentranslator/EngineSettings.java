@@ -35,8 +35,6 @@ final class EngineSettings {
                 return engine + "|" + geminiKey + "|" + geminiModel;
             case Prefs.ENGINE_OPENAI:
                 return engine + "|" + openAiKey + "|" + openAiModel;
-            case Prefs.ENGINE_BEST:
-                return engine;
             default:
                 return engine + "|" + onDeviceModel;
         }
@@ -48,8 +46,6 @@ final class EngineSettings {
                 return new GeminiEngine(geminiKey, geminiModel);
             case Prefs.ENGINE_OPENAI:
                 return new OpenAiEngine(openAiKey, openAiModel);
-            case Prefs.ENGINE_BEST:
-                return new BestAiEngine(context);
             default:
                 return new OnDeviceEngine(context, ModelStore.byId(onDeviceModel));
         }
@@ -62,6 +58,6 @@ final class EngineSettings {
 
     /** Live mode's slowest pace, used while changes on screen keep containing no new text. */
     long liveMaxIntervalMs() {
-        return Prefs.ENGINE_GEMINI.equals(engine) ? 20000 : 8000;
+        return Prefs.ENGINE_GEMINI.equals(engine) ? 10000 : 4000;
     }
 }

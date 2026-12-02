@@ -1,7 +1,4 @@
-# Best AI Translator (Android)
-
-*(Formerly Screen Translator. Version 3.0 adds **Best AI**: translation with no key to set up, paid with
-tokens; a server with an admin panel in [`server/`](server/README.md); and a "How to use" guide in the app.)*
+# Screen Translator (Android)
 
 A floating bubble that translates any text on your phone screen. Tap the bubble, drag a box over
 the text you want (or tap once for the whole screen), and the translation pops up on top of
@@ -14,11 +11,10 @@ and added to a floating panel. Text that was already translated isn't repeated.
 
 ## Choose a translation engine
 
-All of them translate with context and meaning, not word by word. Pick one in the app.
+All three translate with context and meaning, not word by word. Pick one in the app.
 
 | Engine | Cost | Internet | Setup |
 | --- | --- | --- | --- |
-| **Best AI** (recommended) | Tokens: free ones for new accounts, then packs bought in the app (Google Play) | Needed | Sign in with Google |
 | **On-device AI** (Google Gemma 4) | Free | Not needed after setup | One-time download of 2.6 GB. Best on phones with 8 GB+ memory. |
 | **Gemini** (Google) | Free tier with daily limits | Needed | Free API key from aistudio.google.com |
 | **ChatGPT** (OpenAI) | Paid per use (fractions of a cent) | Needed | API key with credit from platform.openai.com |
@@ -34,22 +30,6 @@ the screen at once so it can follow meaning, tone and slang. Nothing is sent any
   slower.
 
 ---
-
-## Best AI, tokens and the admin panel (3.0)
-
-- **Best AI** runs OpenAI's translation model through your own server, so users need no key. New users
-  sign in with Google (in the browser) and get free tokens (50,000 by default); after that they buy token
-  packs in the app with Google Play. Every request takes tokens worth exactly what it cost at OpenAI;
-  packs are priced at 10× that. Natural voice ("Best AI voice") and 🎧 Audio work the same way.
-- **The server and admin panel** are in [`server/`](server/README.md) (PHP + MySQL), with a step-by-step
-  setup guide: hosting, Google sign-in, OpenAI key, Google Play products and purchase checks, refunds.
-  From the admin panel you change free tokens, prices and limits, see users, sales and costs, add or remove
-  tokens, block users, switch features on and off (also the free on-device AI and own-key options), post a
-  message on the app's main screen, and read reports.
-- **How to use**: a short illustrated guide opens after the setup guide, and any time from 📖 How to use.
-- **Reporting**: ⚑ on a translation card (Google Play requires apps with AI to let people flag output).
-- **Account**: balance, Buy tokens, Restore purchases, Sign out and Delete account on the main screen.
-- Testing copies (built here) can point at any server: Help & tips → Server address.
 
 ## 1. Build the APK in the cloud (no Android Studio needed)
 
@@ -67,7 +47,7 @@ the screen at once so it can follow meaning, tone and slang. Nothing is sent any
 3. Open the **Actions** tab. A run called **Build APK** starts by itself (if not, click
    **Build APK → Run workflow**). The first build takes about 5 to 8 minutes.
 4. When it shows a green check, go back to the repository's main page and open **Releases**
-   (right-hand side). The newest release contains **BestAiTranslator.apk**.
+   (right-hand side). The newest release contains **ScreenTranslator.apk**.
 
 Every time you change a file and commit, a fresh APK is built and the release is replaced.
 
@@ -78,7 +58,7 @@ Every time you change a file and commit, a fresh APK is built and the release is
 
 The app needs **Android 12 or newer**.
 
-1. On the phone, open the Releases page and tap **BestAiTranslator.apk** to download it.
+1. On the phone, open the Releases page and tap **ScreenTranslator.apk** to download it.
 2. Open the downloaded file. Android will ask you to allow installs from your browser: allow it.
 3. If Play Protect warns that the app is from an unknown developer, tap **Install anyway**
    (it's your own app, built from this code).
@@ -179,10 +159,18 @@ How Live mode stays light:
   (or up to 3 seconds for things that never stop moving, like videos).
 - With the on-device AI, the phone first reads the text and only runs the AI when there's text it
   hasn't translated yet.
-- When changes keep turning out to have no new text (an animation, say), it checks less often until
-  new text shows up.
-- The panel and bubble are greyed out of the screenshot, so the app never re-translates itself.
-- It pauses itself after 20 minutes. Tap **Resume** to continue.
+- When changes keep turning out to have no new text (an animation, say), it checks less often (at most
+  every 4 seconds, 10 with Gemini) until new text shows up. A change after a still moment (a new message,
+  a new subtitle) is checked right away.
+- The panel and bubble are greyed out of the screenshot, so the app never re-translates itself. Text
+  under the panel can't be read: for the whole screen the panel sits at the top, because new chat
+  messages and subtitles appear at the bottom. Tap ⇅ to move it.
+- The same words sent again as a new message (a second "ok") are translated again; old messages you
+  scroll back to aren't.
+- It pauses itself after 10 minutes without new text. Tap ▶ to continue.
+
+The panel follows the newest lines. Scroll up to read earlier ones and it stays there (tap **↓ New
+lines** to jump back); after 2 minutes without touching it, it goes back to the newest lines by itself.
 
 With ChatGPT, Live mode costs a few cents an hour for normal use; video with constant motion costs
 more. The on-device AI is free but uses battery while it works.
@@ -410,17 +398,13 @@ didn't upload (see step 1 above).
 
 ```yaml
 # Builds the Android app in the cloud every time you push (or when you press
-# "Run workflow" on the Actions tab), then publishes BestAiTranslator.apk on
+# "Run workflow" on the Actions tab), then publishes ScreenTranslator.apk on
 # the repository's Releases page so you can download it straight to your phone.
-# (Changes only inside the server folder don't need a new app build.)
 # The app can be at the top of the repository or inside any folder: it's found automatically.
 name: Build APK
 
 on:
   push:
-    paths-ignore:
-      - "server/**"
-      - "**.md"
   workflow_dispatch:
 
 permissions:
@@ -459,23 +443,23 @@ jobs:
           cd "$APP_DIR"
           chmod +x gradlew
           ./gradlew assembleDebug --no-daemon --stacktrace
-          cp app/build/outputs/apk/debug/app-debug.apk "$GITHUB_WORKSPACE/BestAiTranslator.apk"
+          cp app/build/outputs/apk/debug/app-debug.apk "$GITHUB_WORKSPACE/ScreenTranslator.apk"
 
       - name: Keep a copy with this run
         uses: actions/upload-artifact@v7
         with:
-          name: BestAiTranslator-apk
-          path: BestAiTranslator.apk
+          name: ScreenTranslator-apk
+          path: ScreenTranslator.apk
 
       - name: Publish on the Releases page
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
           gh release delete apk --repo "${{ github.repository }}" --yes --cleanup-tag || true
-          gh release create apk BestAiTranslator.apk \
+          gh release create apk ScreenTranslator.apk \
             --repo "${{ github.repository }}" \
             --target "${{ github.sha }}" \
-            --title "Best AI Translator (build ${{ github.run_number }})" \
-            --notes "Open this page on your Android phone, tap BestAiTranslator.apk to download it, then open the file to install." \
+            --title "Screen Translator (build ${{ github.run_number }})" \
+            --notes "Open this page on your Android phone, tap ScreenTranslator.apk to download it, then open the file to install." \
             --latest
 ```

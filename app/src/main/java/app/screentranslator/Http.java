@@ -74,40 +74,13 @@ final class Http {
         }
     }
 
-    /** GETs a URL. {@code headers} is name, value, name, value… */
-    static Reply get(String url, String[] headers) throws TranslateException {
-        HttpURLConnection connection = null;
-        try {
-            connection = (HttpURLConnection) new URL(url).openConnection();
-            connection.setRequestMethod("GET");
-            connection.setConnectTimeout(15_000);
-            connection.setReadTimeout(30_000);
-            for (int i = 0; i + 1 < headers.length; i += 2) {
-                connection.setRequestProperty(headers[i], headers[i + 1]);
-            }
-            int code = connection.getResponseCode();
-            InputStream in = code >= 400 ? connection.getErrorStream() : connection.getInputStream();
-            return new Reply(code, in == null ? "" : readAll(in));
-        } catch (UnknownHostException e) {
-            throw new TranslateException("No internet connection. Check Wi-Fi or mobile data.", false);
-        } catch (SocketTimeoutException e) {
-            throw new TranslateException("The server took too long to answer. Try again.", false);
-        } catch (IOException | IllegalArgumentException e) {
-            throw new TranslateException("Network problem: " + e.getMessage(), false);
-        } finally {
-            if (connection != null) {
-                connection.disconnect();
-            }
-        }
-    }
-
     /**
      * POSTs a form with one file (multipart/form-data), e.g. a sound clip to transcribe.
      * {@code fields} is name, value, name, value…; a name may repeat (e.g. "languages[]").
      */
     static Reply postFile(String url, String[] headers, String[] fields, String fileField, String fileName,
                           String fileType, byte[] file) throws TranslateException {
-        String boundary = "----BestAiTranslator" + Long.toHexString(System.nanoTime());
+        String boundary = "----ScreenTranslator" + Long.toHexString(System.nanoTime());
         java.io.ByteArrayOutputStream body = new java.io.ByteArrayOutputStream(file.length + 1024);
         try {
             for (int i = 0; i + 1 < fields.length; i += 2) {

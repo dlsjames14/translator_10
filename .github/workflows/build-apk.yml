@@ -1,15 +1,11 @@
 # Builds the Android app in the cloud every time you push (or when you press
 # "Run workflow" on the Actions tab), then publishes ScreenTranslator.apk on
 # the repository's Releases page so you can download it straight to your phone.
-# (Changes only inside the server folder don't need a new app build.)
 # The app can be at the top of the repository or inside any folder: it's found automatically.
 name: Build APK
 
 on:
   push:
-    paths-ignore:
-      - "server/**"
-      - "**.md"
   workflow_dispatch:
 
 permissions:
@@ -48,22 +44,22 @@ jobs:
           cd "$APP_DIR"
           chmod +x gradlew
           ./gradlew assembleDebug --no-daemon --stacktrace
-          cp app/build/outputs/apk/debug/app-debug.apk "$GITHUB_WORKSPACE/BestAiTranslator.apk"
+          cp app/build/outputs/apk/debug/app-debug.apk "$GITHUB_WORKSPACE/ScreenTranslator.apk"
 
       - name: Keep a copy with this run
         uses: actions/upload-artifact@v7
         with:
-          name: BestAiTranslator-apk
-          path: BestAiTranslator.apk
+          name: ScreenTranslator-apk
+          path: ScreenTranslator.apk
 
       - name: Publish on the Releases page
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
           gh release delete apk --repo "${{ github.repository }}" --yes --cleanup-tag || true
-          gh release create apk BestAiTranslator.apk \
+          gh release create apk ScreenTranslator.apk \
             --repo "${{ github.repository }}" \
             --target "${{ github.sha }}" \
-            --title "Best AI Translator (build ${{ github.run_number }})" \
-            --notes "Open this page on your Android phone, tap BestAiTranslator.apk to download it, then open the file to install." \
+            --title "Screen Translator (build ${{ github.run_number }})" \
+            --notes "Open this page on your Android phone, tap ScreenTranslator.apk to download it, then open the file to install." \
             --latest

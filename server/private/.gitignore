@@ -1,4 +1,0 @@
-config.php
-*.json
-logs/*.log*
-sessions/

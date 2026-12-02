@@ -83,7 +83,9 @@ final class OnDeviceEngine implements TranslationEngine {
     public List<Translation.Line> translateLive(Bitmap image, Translation.Request request)
             throws TranslateException {
         List<String> blocks = readText(image);
-        // Step 1: is it already on the Live panel? Then leave it out (but keep it as context).
+        request.screenCounts = Translation.countKeys(blocks);
+        // Step 1: is it already on the Live panel? Then leave it out (but keep it as context) —
+        // unless it's on screen more often than before: a new message with the same words.
         List<String> shown = new ArrayList<>();
         for (Translation.Line line : request.shown) {
             shown.add(Translation.normalize(line.original));
@@ -96,7 +98,7 @@ final class OnDeviceEngine implements TranslationEngine {
             if (key.isEmpty()) {
                 continue;
             }
-            if (request.shownKeys.contains(key) || nearlyMatches(key, shown)) {
+            if ((request.shownKeys.contains(key) || nearlyMatches(key, shown)) && !request.newRepeat(key)) {
                 alreadyShown.add(block);
             } else if (freshKeys.add(key)) {
                 fresh.add(block);
@@ -135,7 +137,7 @@ final class OnDeviceEngine implements TranslationEngine {
         } catch (OutOfMemoryError e) {
             close();
             throw new TranslateException("The phone ran out of memory. Close some apps, or choose the smaller "
-                    + "model (E2B) in Best AI Translator.", true);
+                    + "model (E2B) in Screen Translator.", true);
         }
     }
 
@@ -167,7 +169,7 @@ final class OnDeviceEngine implements TranslationEngine {
         } catch (OutOfMemoryError e) {
             close();
             throw new TranslateException("The phone ran out of memory. Close some apps, or choose the smaller "
-                    + "model (E2B) in Best AI Translator.", true);
+                    + "model (E2B) in Screen Translator.", true);
         }
     }
 
@@ -297,7 +299,7 @@ final class OnDeviceEngine implements TranslationEngine {
         } catch (OutOfMemoryError e) {
             close();
             throw new TranslateException("The phone ran out of memory. Close some apps, or choose the smaller "
-                    + "model (E2B) in Best AI Translator.", true);
+                    + "model (E2B) in Screen Translator.", true);
         }
     }
 
@@ -316,7 +318,7 @@ final class OnDeviceEngine implements TranslationEngine {
         }
         File model = ModelStore.file(context, spec);
         if (!ModelStore.isReady(context, spec)) {
-            throw new TranslateException("The on-device AI isn't downloaded yet. Open Best AI Translator and "
+            throw new TranslateException("The on-device AI isn't downloaded yet. Open Screen Translator and "
                     + "tap Download under On-device AI.", true);
         }
         request.status.onStatus(listen ? "Starting the on-device AI's listening (a few seconds)…"

@@ -96,7 +96,9 @@ final class Prompts {
                 .append("1. Read every piece of text in the image.\n");
         if (!shown.isEmpty()) {
             text.append("2. Compare each piece with the ALREADY TRANSLATED list. Leave out every piece that is ")
-                    .append("already in it, even if it moved, is partly cut off or reads slightly differently.\n")
+                    .append("already in it, even if it moved, is partly cut off or reads slightly differently. ")
+                    .append("But if the same words appear again as a separate NEW message or line (for example ")
+                    .append("the same short reply sent again below the earlier one), include that new one.\n")
                     .append("3. Translate only the new pieces into ").append(language)
                     .append(", as the continuation of what came before: keep names, terms, tone and who is ")
                     .append("speaking consistent, and use the earlier lines to understand sentences that ")

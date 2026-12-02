@@ -47,7 +47,7 @@ final class AudioListener {
      */
     AudioListener(Context context, MediaProjection projection, int maxClipSeconds, Callback callback) {
         if (context.checkSelfPermission(Manifest.permission.RECORD_AUDIO) != PackageManager.PERMISSION_GRANTED) {
-            throw new IllegalStateException("Best AI Translator isn't allowed to record audio yet.");
+            throw new IllegalStateException("Screen Translator isn't allowed to record audio yet.");
         }
         this.callback = callback;
         this.chunker = new SpeechChunker(maxClipSeconds, callback::onClip);

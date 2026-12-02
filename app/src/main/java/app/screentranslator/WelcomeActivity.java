@@ -82,31 +82,10 @@ public class WelcomeActivity extends Activity {
     protected void onCreate(Bundle savedInstanceState) {
         super.onCreate(savedInstanceState);
         prefs = new Prefs(this);
-        // Recommended: Best AI (no key needed, free tokens to start), else Gemini's free key.
-        engine = Account.available(this) ? Prefs.ENGINE_BEST : Prefs.ENGINE_GEMINI;
+        engine = Prefs.ENGINE_GEMINI;   // recommended for most people
         drawBehindSystemBars();
         setContentView(buildFrame());
-        if (Build.VERSION.SDK_INT >= 33) {
-            // Android 13+: the back gesture goes to the previous step.
-            getOnBackInvokedDispatcher().registerOnBackInvokedCallback(
-                    android.window.OnBackInvokedDispatcher.PRIORITY_DEFAULT, this::goBack);
-        }
         showPage(savedInstanceState == null ? PAGE_WELCOME : savedInstanceState.getInt("page", PAGE_WELCOME));
-        if (Account.available(this)) {
-            // The server's latest switches (which engines to offer) and the free tokens amount.
-            new Thread(() -> {
-                try {
-                    Account.refreshConfig(getApplicationContext());
-                    handler.post(() -> {
-                        if (!isFinishing() && (page == PAGE_ENGINE || page == PAGE_SETUP)) {
-                            showPage(page);
-                        }
-                    });
-                } catch (TranslateException ignored) {
-                    // Offline: the defaults are fine.
-                }
-            }, "config").start();
-        }
     }
 
     @Override
@@ -135,22 +114,15 @@ public class WelcomeActivity extends Activity {
         if (page == PAGE_SETUP && Prefs.ENGINE_ON_DEVICE.equals(engine)) {
             handler.post(downloadTicker);
         }
-        if (page == PAGE_SETUP && Prefs.ENGINE_BEST.equals(engine)) {
-            showPage(PAGE_SETUP);   // back from signing in with Google
-        }
     }
 
     @Override
     @SuppressWarnings("deprecation")
     public void onBackPressed() {
-        goBack();
-    }
-
-    private void goBack() {
         if (page > PAGE_WELCOME) {
             showPage(page - 1);
         } else {
-            finish();
+            super.onBackPressed();
         }
     }
 
@@ -203,7 +175,7 @@ public class WelcomeActivity extends Activity {
         backButton.setText("Back");
         backButton.setAllCaps(false);
         backButton.setTextSize(TypedValue.COMPLEX_UNIT_SP, 16);
-        backButton.setOnClickListener(v -> goBack());
+        backButton.setOnClickListener(v -> showPage(page - 1));
         bottom.addView(backButton);
         View gap = new View(this);
         bottom.addView(gap, new LinearLayout.LayoutParams(0, 1, 1));
@@ -245,8 +217,7 @@ public class WelcomeActivity extends Activity {
                 break;
         }
         backButton.setVisibility(page == PAGE_WELCOME ? View.INVISIBLE : View.VISIBLE);
-        nextButton.setText(page == PAGE_WELCOME ? "Get started" : page == PAGE_DONE
-                ? (prefs.howToShown() ? "Start now" : "Show me how") : "Next");
+        nextButton.setText(page == PAGE_WELCOME ? "Get started" : page == PAGE_DONE ? "Start now" : "Next");
         dots.removeAllViews();
         for (int i = 0; i < PAGES; i++) {
             View dot = new View(this);
@@ -265,16 +236,6 @@ public class WelcomeActivity extends Activity {
                 showPage(PAGE_SETUP);
                 return;
             case PAGE_SETUP:
-                if (Prefs.ENGINE_BEST.equals(engine) && !prefs.signedIn()) {
-                    new AlertDialog.Builder(this)
-                            .setTitle("Not signed in yet")
-                            .setMessage("Best AI needs you to sign in with Google (that's where your free tokens "
-                                    + "are kept). You can also do it later on the main screen.")
-                            .setPositiveButton("Sign in later", (dialog, which) -> showPage(PAGE_LANGUAGE))
-                            .setNegativeButton("Go back", null)
-                            .show();
-                    return;
-                }
                 if (keyField != null) {
                     String key = keyField.getText().toString().trim();
                     if (key.isEmpty()) {
@@ -320,7 +281,7 @@ public class WelcomeActivity extends Activity {
 
     private void buildWelcome() {
         add(text("👋", 44), 20);
-        TextView title = heading("Welcome to Best AI Translator");
+        TextView title = heading("Welcome to Screen Translator");
         add(title, 8);
         add(body("Understand any app, chat, game, video or conversation in your own language."), 8);
         add(feature("🖼", "Translate what's on screen",
@@ -337,44 +298,20 @@ public class WelcomeActivity extends Activity {
     private void buildEngine() {
         add(heading("Choose how to translate"), 12);
         add(body("You can change this any time."), 6);
-        boolean best = Account.available(this);
-        Account.Config config = Account.config(this);
-        final View[] cards = new View[4];
-        int count = 0;
-        if (best) {
-            cards[count++] = choice("⭐", "Best AI", "Recommended",
-                    "The best translations, nothing to set up: just sign in with Google. "
-                            + Account.formatTokens(config.freeTokens) + " free tokens to start, then buy more "
-                            + "in the app when you need them.",
-                    Prefs.ENGINE_BEST, cards);
-        }
-        if (config.allowOwnGemini || !best) {
-            cards[count++] = choice("✨", best ? "Gemini with your own key" : "Gemini (Google)",
-                    best ? null : "Recommended",
-                    "Free, fast and very good. Needs internet and a free Google key (2 minutes to get).",
-                    Prefs.ENGINE_GEMINI, cards);
-        }
-        if (config.allowOnDevice || !best) {
-            cards[count++] = choice("📱", "On this phone", null,
-                    "Free and private, works without internet. Needs a one-time " + ModelStore.E2B.sizeText()
-                            + " download and a newer phone (8 GB of memory or more).",
-                    Prefs.ENGINE_ON_DEVICE, cards);
-        }
-        if (config.allowOwnOpenAi || !best) {
-            cards[count++] = choice("💬", best ? "ChatGPT with your own key" : "ChatGPT (OpenAI)", null,
-                    "Very good, but paid per use on your own OpenAI account (a fraction of a cent per "
-                            + "translation). Needs an OpenAI API key with credit.",
-                    Prefs.ENGINE_OPENAI, cards);
-        }
-        boolean chosenShown = false;
+        final View[] cards = new View[3];
+        cards[0] = choice("✨", "Gemini (Google)", "Recommended",
+                "Free, fast and very good. Needs internet and a free Google key (2 minutes to get).",
+                Prefs.ENGINE_GEMINI, cards);
+        cards[1] = choice("📱", "On this phone", null,
+                "Free and private, works without internet. Needs a one-time " + ModelStore.E2B.sizeText()
+                        + " download and a newer phone (8 GB of memory or more).",
+                Prefs.ENGINE_ON_DEVICE, cards);
+        cards[2] = choice("💬", "ChatGPT (OpenAI)", null,
+                "Very good, but paid per use (a fraction of a cent per translation). Needs an OpenAI "
+                        + "account with credit.",
+                Prefs.ENGINE_OPENAI, cards);
         for (View card : cards) {
-            if (card != null) {
-                add(card, 14);
-                chosenShown |= engine.equals(card.getTag());
-            }
-        }
-        if (!chosenShown && cards[0] != null) {
-            engine = (String) cards[0].getTag();
+            add(card, 14);
         }
         paintChoices(cards);
     }
@@ -382,10 +319,6 @@ public class WelcomeActivity extends Activity {
     private void buildSetup() {
         if (Prefs.ENGINE_ON_DEVICE.equals(engine)) {
             buildDownload();
-            return;
-        }
-        if (Prefs.ENGINE_BEST.equals(engine)) {
-            buildSignIn();
             return;
         }
         boolean gemini = Prefs.ENGINE_GEMINI.equals(engine);
@@ -457,44 +390,6 @@ public class WelcomeActivity extends Activity {
         });
         refreshKeyNote();
         add(small("🔒 The key is saved only on this phone."), 10);
-    }
-
-    /** Best AI: sign in with Google (in the browser); the app comes back here afterwards. */
-    private void buildSignIn() {
-        Account.Config config = Account.config(this);
-        add(heading("Sign in with Google"), 12);
-        add(body("Best AI needs no key. Your Google account keeps your tokens safe, even on a new phone."), 6);
-        if (prefs.signedIn()) {
-            TextView done = text("✓ Signed in as " + prefs.accountEmail(), 17);
-            done.setTypeface(Typeface.DEFAULT_BOLD);
-            done.setTextColor(okColor());
-            add(done, 24);
-            add(body(Account.formatTokens(Math.max(0, prefs.accountTokens())) + " tokens ready to use. Tap Next."), 6);
-            return;
-        }
-        add(feature("🎁", Account.formatTokens(config.freeTokens) + " free tokens",
-                "For new accounts: enough to try every feature."), 20);
-        add(feature("🪙", "Then pay as you go",
-                "Buy a pack of tokens in the app when you need more (through Google Play). No subscription."), 14);
-        Button signIn = new Button(this);
-        signIn.setText("Sign in with Google");
-        signIn.setAllCaps(false);
-        signIn.setTextSize(TypedValue.COMPLEX_UNIT_SP, 17);
-        signIn.setTextColor(Color.WHITE);
-        signIn.setBackgroundTintList(ColorStateList.valueOf(Ui.ACCENT));
-        signIn.setMinHeight(dp(56));
-        signIn.setOnClickListener(v -> {
-            try {
-                startActivity(Account.signInIntent(this));
-            } catch (TranslateException e) {
-                Toast.makeText(this, e.getMessage(), Toast.LENGTH_LONG).show();
-            } catch (ActivityNotFoundException e) {
-                Toast.makeText(this, "No web browser found on this phone.", Toast.LENGTH_LONG).show();
-            }
-        });
-        add(signIn, 24);
-        add(small("Your browser opens; choose your Google account, then tap \"Return to Best AI Translator\". "
-                + "We only get your name and email address. Privacy policy: on the main screen, Help & tips."), 10);
     }
 
     private void refreshKeyNote() {
@@ -619,7 +514,7 @@ public class WelcomeActivity extends Activity {
     private void buildDone() {
         add(text("🎉", 44), 20);
         add(heading("You're all set"), 8);
-        add(body(prefs.howToShown() ? "Here's how it works:" : "In short (next, a 1-minute look at how to use it):"), 8);
+        add(body("Here's how it works:"), 8);
         add(step(1, "Tap Start now. Android asks to let the app show on top of other apps and to share your "
                 + "screen: allow both."), 16);
         add(step(2, "Open any app. A round bubble floats on the screen."), 12);

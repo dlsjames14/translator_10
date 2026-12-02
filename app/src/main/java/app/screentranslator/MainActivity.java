@@ -41,8 +41,6 @@ import android.widget.TextView;
 import android.widget.Toast;
 
 import java.io.IOException;
-import java.util.ArrayList;
-import java.util.List;
 
 /** Settings screen: engine choice, keys or model download, language, and the Start / Stop buttons. */
 public class MainActivity extends Activity {
@@ -53,8 +51,7 @@ public class MainActivity extends Activity {
     private static final int REQUEST_WELCOME = 1004;
     /** Opened by the bubble when audio translation needs the microphone permission. */
     static final String ACTION_ASK_MICROPHONE = "app.screentranslator.action.ASK_MICROPHONE";
-    private static final int REQUEST_IMPORT = 1006;   // (was 1003, the same as REQUEST_MICROPHONE)
-    private static final int REQUEST_HOWTO = 1005;
+    private static final int REQUEST_IMPORT = 1003;
     static final String OPENAI_KEYS_URL = "https://platform.openai.com/api-keys";
     static final String GEMINI_KEYS_URL = "https://aistudio.google.com/apikey";
 
@@ -75,27 +72,6 @@ public class MainActivity extends Activity {
     private Prefs prefs;
 
     // Engine choice
-    private RadioButton bestOption;
-    private TextView bestNote;
-    private TextView geminiNote;
-    private TextView onDeviceNote;
-    private TextView openAiNote;
-    private LinearLayout bestPanel;
-    private LinearLayout accountCard;
-    private TextView accountTitle;
-    private TextView accountDetail;
-    private TextView announcementView;
-    private Button accountPrimary;
-    private Button accountMore;
-    private RadioButton bestVoiceOption;
-    private TextView bestVoiceNote;
-    private TextView aiVoiceNote;
-    private TextView openAiVoiceNote;
-    private LinearLayout bestVoicePanel;
-    private Spinner bestVoiceSpinner;
-    private Spinner bestMoodSpinner;
-    private Billing billing;
-    private boolean refreshing;   // fetching the balance and the server's settings
     private RadioButton onDeviceOption;
     private RadioButton geminiOption;
     private RadioButton openAiOption;
@@ -210,9 +186,7 @@ public class MainActivity extends Activity {
                 normalOption.setChecked(true);
         }
         String voiceMode = prefs.voiceMode();
-        if (Prefs.VOICE_BEST.equals(voiceMode)) {
-            bestVoiceOption.setChecked(true);
-        } else if (Prefs.VOICE_AI.equals(voiceMode)) {
+        if (Prefs.VOICE_AI.equals(voiceMode)) {
             aiVoiceOption.setChecked(true);
         } else if (Prefs.VOICE_OPENAI.equals(voiceMode)) {
             openAiVoiceOption.setChecked(true);
@@ -221,15 +195,11 @@ public class MainActivity extends Activity {
         }
         aiVoiceSpinner.setSelection(indexOf(Speaker.AI_VOICES, prefs.aiVoiceName()));
         openAiVoiceSpinner.setSelection(indexOf(OpenAiSpeech.VOICES, prefs.openAiVoiceName()));
-        bestVoiceSpinner.setSelection(indexOf(OpenAiSpeech.VOICES, prefs.openAiVoiceName()));
         showVoicePanel(voiceMode);
         (Speaker.AI_MODEL_FAST.equals(prefs.aiVoiceModel()) ? fastQualityOption : bestQualityOption).setChecked(true);
         mobileDataBox.setChecked(prefs.downloadOverMobileData());
         (ModelStore.E4B.id.equals(prefs.onDeviceModel()) ? largeModelOption : smallModelOption).setChecked(true);
         switch (prefs.engine()) {
-            case Prefs.ENGINE_BEST:
-                bestOption.setChecked(true);
-                break;
             case Prefs.ENGINE_GEMINI:
                 geminiOption.setChecked(true);
                 break;
@@ -264,9 +234,6 @@ public class MainActivity extends Activity {
         handler.post(modelTicker);
         readAloudBox.setChecked(prefs.readAloud());   // may have been switched from the Live panel
         summaryBox.setChecked(prefs.summaryMode());   // this too
-        applyServerSwitches();
-        refreshAccountCard();
-        refreshFromServer();
         if (waitingForOverlayPermission) {
             waitingForOverlayPermission = false;
             if (Settings.canDrawOverlays(this)) {
@@ -277,10 +244,6 @@ public class MainActivity extends Activity {
 
     @Override
     protected void onDestroy() {
-        if (billing != null) {
-            billing.close();
-            billing = null;
-        }
         if (testSpeaker != null) {
             testSpeaker.shutdown();
             testSpeaker = null;
@@ -311,10 +274,10 @@ public class MainActivity extends Activity {
         if (!Settings.canDrawOverlays(this)) {
             new AlertDialog.Builder(this)
                     .setTitle("Allow the floating bubble")
-                    .setMessage("Best AI Translator needs permission to appear on top of other apps, "
+                    .setMessage("Screen Translator needs permission to appear on top of other apps, "
                             + "so the bubble and translations can show over any app.\n\n"
                             + "On the next screen, turn on \"Allow display over other apps\", then come back.\n\n"
-                            + "If the switch is greyed out: open Settings → Apps → Best AI Translator, tap ⋮ (top "
+                            + "If the switch is greyed out: open Settings → Apps → Screen Translator, tap ⋮ (top "
                             + "right) → \"Allow restricted settings\", then try again.")
                     .setPositiveButton("Open settings", (dialog, which) -> openOverlaySettings())
                     .setNegativeButton("Cancel", null)
@@ -327,34 +290,6 @@ public class MainActivity extends Activity {
     /** Checks the selected engine has what it needs, and explains what's missing if not. */
     private boolean engineReady() {
         switch (prefs.engine()) {
-            case Prefs.ENGINE_BEST:
-                if (!Account.available(this)) {
-                    showSection(0);
-                    Toast.makeText(this, "Best AI isn't available in this copy of the app. Choose another way to "
-                            + "translate.", Toast.LENGTH_LONG).show();
-                    return false;
-                }
-                if (!prefs.signedIn()) {
-                    new AlertDialog.Builder(this)
-                            .setTitle("Sign in to Best AI")
-                            .setMessage("Sign in with your Google account first. New accounts get "
-                                    + Account.formatTokens(Account.config(this).freeTokens) + " free tokens.")
-                            .setPositiveButton("Sign in with Google", (dialog, which) -> onSignInTapped())
-                            .setNegativeButton("Cancel", null)
-                            .show();
-                    return false;
-                }
-                if (prefs.accountTokens() == 0) {
-                    new AlertDialog.Builder(this)
-                            .setTitle("No tokens left")
-                            .setMessage("Buy a pack of tokens to keep translating with Best AI, or choose another "
-                                    + "way to translate under \"How to translate\".")
-                            .setPositiveButton("Buy tokens", (dialog, which) -> onBuyTapped())
-                            .setNegativeButton("Cancel", null)
-                            .show();
-                    return false;
-                }
-                return true;
             case Prefs.ENGINE_GEMINI:
                 if (prefs.geminiKey().isEmpty()) {
                     showSection(0);
@@ -412,7 +347,7 @@ public class MainActivity extends Activity {
     /** @param thenStart continue starting the bubble when the person comes back with the permission */
     private void openOverlaySettings(boolean thenStart) {
         waitingForOverlayPermission = thenStart;
-        Toast.makeText(this, "Find Best AI Translator and turn on \"Allow display over other apps\", then come back.",
+        Toast.makeText(this, "Find Screen Translator and turn on \"Allow display over other apps\", then come back.",
                 Toast.LENGTH_LONG).show();
         Intent intent = new Intent(Settings.ACTION_MANAGE_OVERLAY_PERMISSION, Uri.parse("package:" + getPackageName()));
         try {
@@ -452,8 +387,8 @@ public class MainActivity extends Activity {
                             Toast.LENGTH_LONG).show();
                 }
             } else if (!shouldShowRequestPermissionRationale(Manifest.permission.RECORD_AUDIO)) {
-                Toast.makeText(this, "Android won't ask again. Allow the microphone for Best AI Translator in "
-                        + "Settings → Apps → Best AI Translator → Permissions.", Toast.LENGTH_LONG).show();
+                Toast.makeText(this, "Android won't ask again. Allow the microphone for Screen Translator in "
+                        + "Settings → Apps → Screen Translator → Permissions.", Toast.LENGTH_LONG).show();
             }
         }
     }
@@ -486,7 +421,7 @@ public class MainActivity extends Activity {
         audioAllowButton.setVisibility(allowed ? View.GONE : View.VISIBLE);
         audioStatus.setText(allowed
                 ? "✓ Listening is allowed. In the bubble, choose 🎧 Audio."
-                : "Android asks once whether Best AI Translator may record audio. It only listens while 🎧 Audio "
+                : "Android asks once whether Screen Translator may record audio. It only listens while 🎧 Audio "
                 + "is on (you'll see the microphone dot), and the sound goes only to the AI you chose.");
     }
 
@@ -501,16 +436,7 @@ public class MainActivity extends Activity {
             refreshChecklist();
             refreshSections();
             refreshStatus();
-            boolean startNow = data != null && data.getBooleanExtra(WelcomeActivity.EXTRA_START_NOW, false);
-            if (startNow && !prefs.howToShown()) {
-                openHowTo(true);   // first the directions, then start
-            } else if (startNow) {
-                onStartTapped();
-            }
-            return;
-        }
-        if (requestCode == REQUEST_HOWTO) {
-            if (data != null && data.getBooleanExtra(HowToActivity.EXTRA_START_NOW, false)) {
+            if (data != null && data.getBooleanExtra(WelcomeActivity.EXTRA_START_NOW, false)) {
                 onStartTapped();
             }
             return;
@@ -574,8 +500,6 @@ public class MainActivity extends Activity {
 
     private String engineName() {
         switch (prefs.engine()) {
-            case Prefs.ENGINE_BEST:
-                return "Best AI";
             case Prefs.ENGINE_GEMINI:
                 return "Gemini";
             case Prefs.ENGINE_OPENAI:
@@ -598,7 +522,6 @@ public class MainActivity extends Activity {
 
     private void showEnginePanel() {
         String engine = prefs.engine();
-        bestPanel.setVisibility(Prefs.ENGINE_BEST.equals(engine) ? View.VISIBLE : View.GONE);
         onDevicePanel.setVisibility(Prefs.ENGINE_ON_DEVICE.equals(engine) ? View.VISIBLE : View.GONE);
         geminiPanel.setVisibility(Prefs.ENGINE_GEMINI.equals(engine) ? View.VISIBLE : View.GONE);
         openAiPanel.setVisibility(Prefs.ENGINE_OPENAI.equals(engine) ? View.VISIBLE : View.GONE);
@@ -785,7 +708,7 @@ public class MainActivity extends Activity {
         testSpeaker.forgetProblems();
         testSpeaker.retryAiVoice();
         String language = prefs.language();
-        testSpeaker.speak(Speaker.sample(language), Speaker.Options.from(this, language), true);
+        testSpeaker.speak(Speaker.sample(language), Speaker.Options.from(prefs, language), true);
     }
 
     private void showVoiceProblem(String message, boolean needsVoice) {
@@ -865,38 +788,11 @@ public class MainActivity extends Activity {
                 ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
 
         // ---- Top: what it is, and the big Start button ----
-        TextView title = text("Best AI Translator", 28);
+        TextView title = text("Screen Translator", 28);
         title.setTypeface(Typeface.DEFAULT_BOLD);
         add(column, title, 4, false);
         add(column, secondary("Tap the floating bubble in any app to translate what's on screen, keep "
                 + "translating with ● Live, or translate speech with 🎧 Audio."), 4, false);
-
-        announcementView = text("", 15);
-        announcementView.setLineSpacing(0, 1.15f);
-        int notePad = Ui.dp(this, 12);
-        announcementView.setPadding(notePad, notePad, notePad, notePad);
-        announcementView.setBackground(Ui.rounded(Ui.isDark(this) ? 0x333949AB : 0x143949AB, Ui.dp(this, 14)));
-        announcementView.setVisibility(View.GONE);
-        add(column, announcementView, 12, true);
-
-        accountCard = card();
-        accountTitle = text("", 20);
-        accountTitle.setTypeface(Typeface.DEFAULT_BOLD);
-        accountCard.addView(accountTitle);
-        accountDetail = secondary("");
-        accountCard.addView(accountDetail);
-        LinearLayout accountButtons = new LinearLayout(this);
-        accountButtons.setOrientation(LinearLayout.HORIZONTAL);
-        accountPrimary = smallButton("", true);
-        accountButtons.addView(accountPrimary);
-        accountMore = smallButton("⋮ Account", false);
-        accountMore.setOnClickListener(v -> onAccountMenu());
-        LinearLayout.LayoutParams moreParams = new LinearLayout.LayoutParams(
-                ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
-        moreParams.leftMargin = Ui.dp(this, 8);
-        accountButtons.addView(accountMore, moreParams);
-        add(accountCard, accountButtons, 8, false);
-        add(column, accountCard, 12, true);
 
         statusView = text("", 15);
         statusView.setLineSpacing(0, 1.15f);
@@ -921,14 +817,6 @@ public class MainActivity extends Activity {
         stopButton.setOnClickListener(v -> onStopTapped());
         add(column, stopButton, 4, true);
 
-        Button howTo = new Button(this, null, android.R.attr.borderlessButtonStyle);
-        howTo.setText("📖  How to use");
-        howTo.setAllCaps(false);
-        howTo.setTextSize(TypedValue.COMPLEX_UNIT_SP, 15);
-        howTo.setTextColor(Ui.isDark(this) ? Ui.ACCENT_ON_DARK : Ui.ACCENT);
-        howTo.setOnClickListener(v -> openHowTo(false));
-        add(column, howTo, 2, false);
-
         // ---- Setup checklist ----
         checklist = card();
         add(column, checklist, 16, true);
@@ -936,34 +824,21 @@ public class MainActivity extends Activity {
         // ---- 1. How to translate ----
         LinearLayout engineBody = section(column, "🧠", "How to translate", 0);
         RadioGroup engines = new RadioGroup(this);
-        boolean best = Account.available(this);
-        bestOption = option("⭐  Best AI  ·  recommended");
-        geminiOption = option(best ? "✨  Gemini with your own key" : "✨  Gemini (Google)  ·  recommended");
+        geminiOption = option("✨  Gemini (Google)  ·  recommended");
         onDeviceOption = option("📱  On this phone (Gemma 4)");
-        openAiOption = option(best ? "💬  ChatGPT with your own key" : "💬  ChatGPT (OpenAI)");
-        engines.addView(bestOption);
-        bestNote = optionNote("The best translations with nothing to set up: sign in with Google. Uses your tokens.");
-        engines.addView(bestNote);
+        openAiOption = option("💬  ChatGPT (OpenAI)");
         engines.addView(geminiOption);
-        geminiNote = optionNote("Free, fast and very good. Needs internet and a free Google key.");
-        engines.addView(geminiNote);
+        engines.addView(optionNote("Free, fast and very good. Needs internet and a free Google key."));
         engines.addView(onDeviceOption);
-        onDeviceNote = optionNote("Free and private, works without internet. One-time "
-                + ModelStore.E2B.sizeText() + " download; needs a newer phone.");
-        engines.addView(onDeviceNote);
+        engines.addView(optionNote("Free and private, works without internet. One-time "
+                + ModelStore.E2B.sizeText() + " download; needs a newer phone."));
         engines.addView(openAiOption);
-        openAiNote = optionNote("Very good, paid per use on your own OpenAI account. Needs an OpenAI key "
-                + "with credit.");
-        engines.addView(openAiNote);
-        bestOption.setOnClickListener(v -> onEngineChosen(Prefs.ENGINE_BEST));
+        engines.addView(optionNote("Very good, paid per use (a fraction of a cent each). Needs an OpenAI key "
+                + "with credit."));
         onDeviceOption.setOnClickListener(v -> onEngineChosen(Prefs.ENGINE_ON_DEVICE));
         geminiOption.setOnClickListener(v -> onEngineChosen(Prefs.ENGINE_GEMINI));
         openAiOption.setOnClickListener(v -> onEngineChosen(Prefs.ENGINE_OPENAI));
         add(engineBody, engines, 0, true);
-
-        bestPanel = panel();
-        buildBestPanel(bestPanel);
-        add(engineBody, bestPanel, 10, true);
 
         onDevicePanel = panel();
         buildOnDevicePanel(onDevicePanel);
@@ -1060,32 +935,19 @@ public class MainActivity extends Activity {
         add(voiceBody, label("Voice"), 12, false);
         RadioGroup voices = new RadioGroup(this);
         phoneVoiceOption = option("Phone voice");
-        bestVoiceOption = option("Natural AI voice (Best AI)");
-        aiVoiceOption = option("Natural AI voice (Gemini, your own key)");
-        openAiVoiceOption = option("Natural AI voice (OpenAI, your own key)");
+        aiVoiceOption = option("Natural AI voice (Gemini)");
+        openAiVoiceOption = option("Natural AI voice (ChatGPT / OpenAI)");
         voices.addView(phoneVoiceOption);
         voices.addView(optionNote("Free and works offline. Clear, but sounds like a machine."));
-        voices.addView(bestVoiceOption);
-        bestVoiceNote = optionNote("Sounds like a real person. No key needed; uses your tokens (more than "
-                + "translating does).");
-        voices.addView(bestVoiceNote);
         voices.addView(aiVoiceOption);
-        aiVoiceNote = optionNote("Sounds like a real person, with feeling. Uses your free Gemini key (daily "
-                + "limits).");
-        voices.addView(aiVoiceNote);
+        voices.addView(optionNote("Sounds like a real person, with feeling. Uses your free Gemini key (daily "
+                + "limits)."));
         voices.addView(openAiVoiceOption);
-        openAiVoiceNote = optionNote("OpenAI's most natural voices, on your own OpenAI account: roughly 1.5–3 "
-                + "US cents per minute of speech.");
-        voices.addView(openAiVoiceNote);
+        voices.addView(optionNote("OpenAI's most natural voices. Paid: roughly 1.5–3 US cents per minute of speech."));
         phoneVoiceOption.setOnClickListener(v -> onVoiceModeChosen(Prefs.VOICE_PHONE));
-        bestVoiceOption.setOnClickListener(v -> onVoiceModeChosen(Prefs.VOICE_BEST));
         aiVoiceOption.setOnClickListener(v -> onVoiceModeChosen(Prefs.VOICE_AI));
         openAiVoiceOption.setOnClickListener(v -> onVoiceModeChosen(Prefs.VOICE_OPENAI));
         add(voiceBody, voices, 0, true);
-
-        bestVoicePanel = panel();
-        buildBestVoicePanel(bestVoicePanel);
-        add(voiceBody, bestVoicePanel, 8, true);
 
         aiVoicePanel = panel();
         buildAiVoicePanel(aiVoicePanel);
@@ -1130,34 +992,15 @@ public class MainActivity extends Activity {
         helpRow(helpBody, "Move or turn off the bubble", "Drag it anywhere. To turn it off, drag it onto "
                 + "the ✕ that appears at the bottom, or tap Stop here.");
         helpRow(helpBody, "The \"over other apps\" switch is greyed out?", "Android does this for apps installed "
-                + "from a file. Open Settings → Apps → Best AI Translator, tap ⋮ (top right) → \"Allow restricted "
+                + "from a file. Open Settings → Apps → Screen Translator, tap ⋮ (top right) → \"Allow restricted "
                 + "settings\", then turn the switch on.");
-        helpRow(helpBody, "Tokens (Best AI)", "Each Best AI translation uses some of your tokens; a screen "
-                + "translation usually 2,000–3,000. Live mode and the natural voice use more because they keep "
-                + "working. A smaller box uses fewer. See the balance at the top; tap Buy tokens for more.");
-        helpRow(helpBody, "A translation is offensive or wrong?", "Tap ⚑ on the card (then \"Report?\") to send it "
-                + "to us. In the Live panel, long-press a line twice.");
         helpRow(helpBody, "Black screen or nothing found?", "Some apps (banking, some video apps) block "
                 + "screenshots, so they can't be translated. Try a smaller box around the text.");
         helpRow(helpBody, "Translations sound wrong?", "Gemini and ChatGPT translate better than the "
                 + "on-device AI. In Live mode, let it run: each line uses the earlier ones as context.");
-        Button howToAgain = smallButton("📖 How to use", false);
-        howToAgain.setOnClickListener(v -> openHowTo(false));
-        add(helpBody, howToAgain, 12, false);
         Button guide = smallButton("Show the setup guide again", false);
         guide.setOnClickListener(v -> openWelcome());
-        add(helpBody, guide, 4, false);
-        if (Account.available(this) || Account.isTestBuild(this)) {
-            Button privacy = new Button(this, null, android.R.attr.borderlessButtonStyle);
-            privacy.setText("Privacy policy ↗");
-            privacy.setAllCaps(false);
-            privacy.setTextColor(Ui.isDark(this) ? Ui.ACCENT_ON_DARK : Ui.ACCENT);
-            privacy.setOnClickListener(v -> openLink(Account.server(this) + "/privacy.php"));
-            helpBody.addView(privacy, linkParams());
-        }
-        if (Account.isTestBuild(this)) {
-            buildServerTester(helpBody);
-        }
+        add(helpBody, guide, 12, false);
 
         refreshSections();
         return scroll;
@@ -1226,11 +1069,6 @@ public class MainActivity extends Activity {
         }
         String engine;
         switch (prefs.engine()) {
-            case Prefs.ENGINE_BEST:
-                engine = "Best AI · " + (!prefs.signedIn() ? "sign in with Google"
-                        : prefs.accountTokens() < 0 ? "signed in ✓"
-                        : Account.formatTokens(prefs.accountTokens()) + " tokens left");
-                break;
             case Prefs.ENGINE_GEMINI:
                 engine = "Gemini · " + (prefs.geminiKey().isEmpty() ? "add your free key" : "key added ✓");
                 break;
@@ -1249,16 +1087,13 @@ public class MainActivity extends Activity {
                 + (prefs.summaryMode() ? " · summaries" : "")
                 + " · audio " + (canRecord() ? "allowed ✓" : "not allowed yet"));
         String voice = Prefs.VOICE_AI.equals(prefs.voiceMode()) ? "Gemini voice"
-                : Prefs.VOICE_OPENAI.equals(prefs.voiceMode()) ? "OpenAI voice"
-                : Prefs.VOICE_BEST.equals(prefs.voiceMode()) ? "Best AI voice" : "Phone voice";
+                : Prefs.VOICE_OPENAI.equals(prefs.voiceMode()) ? "OpenAI voice" : "Phone voice";
         sectionSummaries[3].setText((prefs.readAloud() ? "On" : "Off") + " · " + voice);
         sectionSummaries[4].setText("How to use it, and fixes for common problems");
     }
 
     private boolean engineIsSetUp() {
         switch (prefs.engine()) {
-            case Prefs.ENGINE_BEST:
-                return Account.available(this) && prefs.signedIn();
             case Prefs.ENGINE_GEMINI:
                 return !prefs.geminiKey().isEmpty();
             case Prefs.ENGINE_OPENAI:
@@ -1286,12 +1121,7 @@ public class MainActivity extends Activity {
         heading.setTypeface(Typeface.DEFAULT_BOLD);
         checklist.addView(heading);
         String engineText;
-        Runnable engineAction = () -> showSection(0);
         switch (prefs.engine()) {
-            case Prefs.ENGINE_BEST:
-                engineText = engineOk ? "Signed in to Best AI" : "Sign in with Google (free tokens to start)";
-                engineAction = this::onSignInTapped;
-                break;
             case Prefs.ENGINE_GEMINI:
                 engineText = engineOk ? "Gemini is ready" : "Add your free Gemini key";
                 break;
@@ -1302,8 +1132,7 @@ public class MainActivity extends Activity {
                 engineText = engineOk ? "The on-device AI is ready" : "Download the on-device AI";
                 break;
         }
-        checkRow(engineOk, engineText, engineOk ? null
-                : Prefs.ENGINE_BEST.equals(prefs.engine()) ? "Sign in" : "Set up", engineAction);
+        checkRow(engineOk, engineText, engineOk ? null : "Set up", () -> showSection(0));
         checkRow(overlayOk, overlayOk ? "Can show the bubble over other apps" : "Allow the bubble over other apps",
                 overlayOk ? null : "Allow", () -> openOverlaySettings(false));
         checkRow(micOk, micOk ? "Listening allowed (for 🎧 Audio)" : "Optional: allow listening (for 🎧 Audio)",
@@ -1378,7 +1207,7 @@ public class MainActivity extends Activity {
 
     /** New users (no key, no model) see the setup guide first. */
     private boolean isNewUser() {
-        return prefs.geminiKey().isEmpty() && prefs.openAiKey().isEmpty() && !prefs.signedIn()
+        return prefs.geminiKey().isEmpty() && prefs.openAiKey().isEmpty()
                 && !ModelStore.isReady(this, ModelStore.E2B) && !ModelStore.isReady(this, ModelStore.E4B);
     }
 
@@ -1526,14 +1355,12 @@ public class MainActivity extends Activity {
 
     /** Shows the settings for the chosen voice. */
     private void showVoicePanel(String mode) {
-        bestVoicePanel.setVisibility(Prefs.VOICE_BEST.equals(mode) ? View.VISIBLE : View.GONE);
         aiVoicePanel.setVisibility(Prefs.VOICE_AI.equals(mode) ? View.VISIBLE : View.GONE);
         openAiVoicePanel.setVisibility(Prefs.VOICE_OPENAI.equals(mode) ? View.VISIBLE : View.GONE);
         // Both AI voices share one speaking style.
         int mood = indexOf(Speaker.AI_MOODS, prefs.aiVoiceMood());
         moodSpinner.setSelection(mood);
         openAiMoodSpinner.setSelection(mood);
-        bestMoodSpinner.setSelection(mood);
     }
 
     /** Says so when the AI voice is resting because Google's free daily limit was reached. */
@@ -1619,350 +1446,6 @@ public class MainActivity extends Activity {
             }
         }
         return 0;
-    }
-
-    // ----------------------------------------------------------------------------------------
-    // Best AI: account, tokens, buying
-
-    private void buildBestPanel(LinearLayout panel) {
-        panel.addView(secondary("OpenAI's latest translation model, run for you by Best AI: no key or account "
-                + "with OpenAI needed. Each translation uses some of your tokens; your balance is shown at the top "
-                + "of this screen. New accounts get free tokens."));
-        Button buy = smallButton("Buy tokens", false);
-        buy.setOnClickListener(v -> onBuyTapped());
-        add(panel, buy, 8, false);
-    }
-
-    private void buildBestVoicePanel(LinearLayout panel) {
-        panel.addView(label("Voice"));
-        String[] voiceLabels = new String[OpenAiSpeech.VOICES.length];
-        for (int i = 0; i < voiceLabels.length; i++) {
-            String name = OpenAiSpeech.VOICES[i][0];
-            String note = OpenAiSpeech.VOICES[i][1];
-            voiceLabels[i] = Character.toUpperCase(name.charAt(0)) + name.substring(1)
-                    + (note.isEmpty() ? "" : " (" + note + ")");
-        }
-        bestVoiceSpinner = spinner(voiceLabels, position -> prefs.setOpenAiVoiceName(OpenAiSpeech.VOICES[position][0]));
-        add(panel, bestVoiceSpinner, 0, true);
-        add(panel, label("Speaking style"), 10, false);
-        String[] moodLabels = new String[Speaker.AI_MOODS.length];
-        for (int i = 0; i < moodLabels.length; i++) {
-            moodLabels[i] = Speaker.AI_MOODS[i][1];
-        }
-        bestMoodSpinner = spinner(moodLabels, position -> prefs.setAiVoiceMood(Speaker.AI_MOODS[position][0]));
-        add(panel, bestMoodSpinner, 0, true);
-        add(panel, secondary("Tap Test voice to hear it. Reading aloud uses more tokens than translating; if "
-                + "they run out, the phone voice reads instead."), 8, false);
-    }
-
-    /** The account card at the top: balance and Buy tokens, or Sign in with Google. */
-    private void refreshAccountCard() {
-        if (accountCard == null) {
-            return;
-        }
-        Account.Config config = Account.config(this);
-        String note = config.maintenance ? config.maintenanceMessage : config.announcement;
-        if (config.minVersionCode > Account.appVersion(this)) {
-            note = "A newer version of Best AI Translator is needed: please update it in Google Play."
-                    + (note.isEmpty() ? "" : "\n\n" + note);
-        }
-        announcementView.setText(note);
-        announcementView.setVisibility(Account.available(this) && !note.isEmpty() ? View.VISIBLE : View.GONE);
-        if (!Account.available(this)) {
-            accountCard.setVisibility(View.GONE);
-            return;
-        }
-        accountCard.setVisibility(View.VISIBLE);
-        if (prefs.signedIn()) {
-            long tokens = prefs.accountTokens();
-            accountTitle.setText("⭐ " + (tokens < 0 ? "…" : Account.formatTokens(tokens)) + " tokens left");
-            accountDetail.setText(prefs.accountEmail() + (tokens >= 0 && tokens < 10_000
-                    ? "  ·  running low: buy more to keep translating" : ""));
-            accountPrimary.setText("Buy tokens");
-            accountPrimary.setOnClickListener(v -> onBuyTapped());
-            accountMore.setVisibility(View.VISIBLE);
-        } else {
-            accountTitle.setText("⭐ Best AI");
-            accountDetail.setText("Sign in with Google to get " + Account.formatTokens(config.freeTokens)
-                    + " free tokens. No key needed.");
-            accountPrimary.setText("Sign in with Google");
-            accountPrimary.setOnClickListener(v -> onSignInTapped());
-            accountMore.setVisibility(View.GONE);
-        }
-    }
-
-    /** Fetches the server's switches and the balance in the background, then updates the screen. */
-    private void refreshFromServer() {
-        if (!Account.available(this) || refreshing) {
-            return;
-        }
-        refreshing = true;
-        android.content.Context app = getApplicationContext();
-        new Thread(() -> {
-            try {
-                Account.refreshConfig(app);
-                Account.refreshAccount(app);
-            } catch (TranslateException e) {
-                // Offline or a hiccup: what's saved is shown.
-            }
-            handler.post(() -> {
-                refreshing = false;
-                if (isFinishing() || isDestroyed()) {
-                    return;
-                }
-                applyServerSwitches();
-                refreshAccountCard();
-                refreshSections();
-                checklistState = null;
-                refreshChecklist();
-                if (prefs.signedIn() && billing == null) {
-                    billing = new Billing(this, billingListener);
-                    billing.start();   // sends any purchase the server hasn't confirmed yet
-                }
-            });
-        }, "account").start();
-    }
-
-    /** Shows only the ways to translate (and voices) that the admin panel allows. */
-    private void applyServerSwitches() {
-        if (bestOption == null) {
-            return;
-        }
-        boolean best = Account.available(this);
-        Account.Config config = Account.config(this);
-        show(bestOption, bestNote, best);
-        show(geminiOption, geminiNote, !best || config.allowOwnGemini);
-        show(onDeviceOption, onDeviceNote, !best || config.allowOnDevice);
-        show(openAiOption, openAiNote, !best || config.allowOwnOpenAi);
-        String engine = prefs.engine();
-        boolean engineShown = Prefs.ENGINE_BEST.equals(engine) ? best : (!best || config.allows(engine));
-        if (!engineShown) {
-            String fallback = best ? Prefs.ENGINE_BEST : Prefs.ENGINE_GEMINI;
-            prefs.setEngine(fallback);
-            (best ? bestOption : geminiOption).setChecked(true);
-            showEnginePanel();
-            refreshStatus();
-        }
-        show(bestVoiceOption, bestVoiceNote, best && config.voice);
-        show(aiVoiceOption, aiVoiceNote, !best || config.allowOwnGemini);
-        show(openAiVoiceOption, openAiVoiceNote, !best || config.allowOwnOpenAi);
-        String voice = prefs.voiceMode();
-        boolean voiceShown = Prefs.VOICE_BEST.equals(voice) ? best && config.voice
-                : Prefs.VOICE_AI.equals(voice) ? !best || config.allowOwnGemini
-                : !Prefs.VOICE_OPENAI.equals(voice) || !best || config.allowOwnOpenAi;
-        if (!voiceShown) {
-            prefs.setVoiceMode(Prefs.VOICE_PHONE);
-            phoneVoiceOption.setChecked(true);
-            showVoicePanel(Prefs.VOICE_PHONE);
-        }
-    }
-
-    private static void show(View option, View note, boolean visible) {
-        option.setVisibility(visible ? View.VISIBLE : View.GONE);
-        note.setVisibility(visible ? View.VISIBLE : View.GONE);
-    }
-
-    private void onSignInTapped() {
-        try {
-            startActivity(Account.signInIntent(this));
-        } catch (TranslateException e) {
-            Toast.makeText(this, e.getMessage(), Toast.LENGTH_LONG).show();
-        } catch (ActivityNotFoundException e) {
-            Toast.makeText(this, "No web browser found on this phone.", Toast.LENGTH_LONG).show();
-        }
-    }
-
-    private void onAccountMenu() {
-        String[] items = {"Refresh balance", "Restore purchases", "Privacy policy", "Sign out", "Delete account"};
-        new AlertDialog.Builder(this)
-                .setTitle(prefs.accountEmail())
-                .setItems(items, (dialog, which) -> {
-                    switch (which) {
-                        case 0:
-                            refreshFromServer();
-                            Toast.makeText(this, "Checking…", Toast.LENGTH_SHORT).show();
-                            break;
-                        case 1:
-                            if (billing == null) {
-                                billing = new Billing(this, billingListener);
-                            }
-                            billing.start();
-                            Toast.makeText(this, "Checking Google Play for purchases that weren't added…",
-                                    Toast.LENGTH_LONG).show();
-                            break;
-                        case 2:
-                            openLink(Account.server(this) + "/privacy.php");
-                            break;
-                        case 3:
-                            confirmSignOut();
-                            break;
-                        default:
-                            confirmDeleteAccount();
-                            break;
-                    }
-                })
-                .show();
-    }
-
-    private void confirmSignOut() {
-        new AlertDialog.Builder(this)
-                .setTitle("Sign out?")
-                .setMessage("Your tokens stay in your account. Sign in again with the same Google account to use them.")
-                .setPositiveButton("Sign out", (dialog, which) -> {
-                    android.content.Context app = getApplicationContext();
-                    new Thread(() -> {
-                        Account.signOut(app);
-                        handler.post(this::afterAccountChange);
-                    }, "sign-out").start();
-                })
-                .setNegativeButton("Cancel", null)
-                .show();
-    }
-
-    private void confirmDeleteAccount() {
-        new AlertDialog.Builder(this)
-                .setTitle("Delete your account?")
-                .setMessage("This deletes your Best AI account and its data, and signs you out on all phones. "
-                        + "Tokens you have left are lost and can't be refunded. This can't be undone.")
-                .setPositiveButton("Delete account", (dialog, which) -> {
-                    android.content.Context app = getApplicationContext();
-                    new Thread(() -> {
-                        String message;
-                        try {
-                            Account.deleteAccount(app);
-                            message = "Your account was deleted.";
-                        } catch (TranslateException e) {
-                            message = "Couldn't delete the account: " + e.getMessage();
-                        }
-                        String shown = message;
-                        handler.post(() -> {
-                            Toast.makeText(this, shown, Toast.LENGTH_LONG).show();
-                            afterAccountChange();
-                        });
-                    }, "delete-account").start();
-                })
-                .setNegativeButton("Cancel", null)
-                .show();
-    }
-
-    private void afterAccountChange() {
-        if (isFinishing() || isDestroyed()) {
-            return;
-        }
-        if (billing != null && !prefs.signedIn()) {
-            billing.close();
-            billing = null;
-        }
-        refreshAccountCard();
-        refreshSections();
-        checklistState = null;
-        refreshChecklist();
-    }
-
-    private void onBuyTapped() {
-        if (!Account.available(this)) {
-            return;
-        }
-        if (!prefs.signedIn()) {
-            onSignInTapped();
-            return;
-        }
-        if (billing == null) {
-            billing = new Billing(this, billingListener);
-        }
-        Toast.makeText(this, "Loading the prices…", Toast.LENGTH_SHORT).show();
-        List<Account.Pack> packs = Account.config(this).packs;
-        if (!packs.isEmpty()) {
-            billing.loadOffers(packs);
-            return;
-        }
-        android.content.Context app = getApplicationContext();
-        new Thread(() -> {
-            List<Account.Pack> fresh;
-            try {
-                fresh = Account.refreshConfig(app).packs;
-            } catch (TranslateException e) {
-                fresh = new ArrayList<>();
-            }
-            List<Account.Pack> found = fresh;
-            handler.post(() -> {
-                if (billing != null) {
-                    billing.loadOffers(found);
-                }
-            });
-        }, "packs").start();
-    }
-
-    private final Billing.Listener billingListener = new Billing.Listener() {
-        @Override
-        public void onOffers(List<Billing.Offer> offers, String problem) {
-            if (isFinishing() || isDestroyed()) {
-                return;
-            }
-            if (offers.isEmpty()) {
-                new AlertDialog.Builder(MainActivity.this)
-                        .setTitle("Buy tokens")
-                        .setMessage(problem == null ? "No packs are on sale right now." : problem)
-                        .setPositiveButton("OK", null)
-                        .show();
-                return;
-            }
-            String[] labels = new String[offers.size()];
-            for (int i = 0; i < labels.length; i++) {
-                Billing.Offer offer = offers.get(i);
-                labels[i] = offer.pack.title + "  ·  " + offer.price;
-            }
-            long tokens = prefs.accountTokens();
-            new AlertDialog.Builder(MainActivity.this)
-                    .setTitle("Buy tokens" + (tokens >= 0 ? " (you have " + Account.formatTokens(tokens) + ")" : ""))
-                    .setItems(labels, (dialog, which) -> billing.buy(offers.get(which), prefs.accountRef()))
-                    .setNegativeButton("Cancel", null)
-                    .show();
-        }
-
-        @Override
-        public void onPurchaseResult(String message, boolean tokensAdded) {
-            if (isFinishing() || isDestroyed()) {
-                return;
-            }
-            Toast.makeText(MainActivity.this, message, Toast.LENGTH_LONG).show();
-            if (tokensAdded) {
-                refreshAccountCard();
-                refreshSections();
-            }
-        }
-    };
-
-    private void openHowTo(boolean startAfter) {
-        startActivityForResult(new Intent(this, HowToActivity.class)
-                .putExtra(HowToActivity.EXTRA_START_NOW, startAfter), REQUEST_HOWTO);
-    }
-
-    /** Testing copies only: point the app at another Best AI server. */
-    private void buildServerTester(LinearLayout helpBody) {
-        add(helpBody, label("Server address (testing copies only)"), 16, false);
-        EditText address = field(Account.SERVER_URL.isEmpty() ? "https://your-site.com/translator" : Account.SERVER_URL,
-                InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_VARIATION_URI);
-        address.setText(prefs.serverOverride());
-        add(helpBody, address, 0, true);
-        Button save = smallButton("Use this server", false);
-        save.setOnClickListener(v -> {
-            String url = address.getText().toString().trim();
-            if (!url.isEmpty() && !url.startsWith("https://") && !url.startsWith("http://")) {
-                address.setError("Start with https://");
-                return;
-            }
-            if (!url.equals(prefs.serverOverride())) {
-                Account.signOut(getApplicationContext());   // a sign-in belongs to one server
-                prefs.setServerConfig("");
-            }
-            prefs.setServerOverride(url);
-            Toast.makeText(this, "Saved. Restart the app to see Best AI.", Toast.LENGTH_LONG).show();
-            refreshFromServer();
-        });
-        add(helpBody, save, 4, false);
-        add(helpBody, secondary("The address of the server's public folder (where api.php is). Copies from Google "
-                + "Play always use the built-in server."), 4, false);
     }
 
     private void buildGeminiPanel(LinearLayout panel) {
