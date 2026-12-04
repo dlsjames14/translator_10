@@ -5,9 +5,9 @@ on with no other context. The user-facing guide is `README.md` in the repository
 everything else: how the user likes to work, how the app is built and delivered, how every part works
 inside, the numbers that tune it, the history, what's unfinished, and how to test without Android Studio.
 
-**3 Dec 2026: the user asked to finish the 2.x app first ("forget about 3.0 first").** The branch was put
-back to the 2.x code and continues as 2.13 (versionCode 18). Everything about 3.0 below describes commit
-`1fab2d4` (restore with `git checkout 1fab2d4 -- .`); it is not in the current tree.
+**4 Dec 2026: 3.0 is back as 3.1 (versionCode 19).** On 3 Dec he asked to finish 2.x first, so the branch
+went back to 2.x for 2.13 (versionCode 18); on 4 Dec he asked to "install best ai translator now", so the
+tree is again 3.0 (`1fab2d4`) plus the 2.13 Live fixes. Everything about 3.0 below applies.
 
 Snapshot updated **2 December 2026**. Version **3.0** (versionCode 17) on branch `version-2.7` of
 GitHub repo **`dlsjames14/translator_10`** (3.0 = `1fab2d4`, release build 9; 2.12 was `2cd0173`). 3.0 renamed the app to **Best AI Translator**
@@ -75,8 +75,8 @@ He plans to publish it on Google Play and sell tokens: first 50,000 free, then p
 - **Build = GitHub Actions only.** `.github/workflows/build-apk.yml` runs on every push and on
   "Run workflow": JDK 21 (Temurin), `./gradlew assembleDebug`, uploads an artifact
   `BestAiTranslator-apk`, then deletes and recreates the release with tag **`apk`**
-  ("Best AI Translator (build N)") containing `ScreenTranslator.apk` (2.x; the parked 3.0 workflow used `BestAiTranslator.apk`
-  and skipped builds for `server/**` / `*.md` changes), marked latest. He installs from
+  ("Best AI Translator (build N)") containing `BestAiTranslator.apk` (2.x builds were `ScreenTranslator.apk`), marked latest. Pushes that
+  only touch `server/**` or `*.md` don't build (paths-ignore). He installs from
   the Releases page on his phone. The workflow finds the app folder automatically (shortest path to
   a `settings.gradle.kts` that has `gradlew` next to it).
 - Claude's cloud sandbox **cannot build locally** (dl.google.com / Google Maven are blocked), so
@@ -131,6 +131,7 @@ the current code. (Settings key `api_key` for the OpenAI key is "kept from versi
 | 2.12 | Nov 29 | OpenAI voice uses the fast speech model `gpt-4o-mini-tts` (no reasoning) via `/v1/audio/speech`, falls back to the realtime model automatically; Test voice shows seconds-to-first-sound and which model spoke. (No feedback received yet.) |
 | 2.13 | Dec 3 | **Back on the 2.x app (3.0 parked, see below).** Live fixes for "skipping some translations and when it reaches the last word it stops": panel at the top for whole-screen Live (it covered the newest chat messages/subtitles at the bottom, and text under it can't be read) + one-time note to use ⇅; a change after 2 s of stillness resets the slow pace; slowest pace 4 s (Gemini 10 s, was 8/20); new messages repeating earlier words are kept when the phone's OCR sees more copies on screen than ever before (`Request.screenCounts/earlierCounts`, `LiveLines.take(..., Repeats)`, on-device filter, prompt rule); auto-pause only after 10 min without new text (was 20 min total). Panel scrolling: stops following when you scroll up, "↓ New lines (n)" chip, returns to the newest after 2 min without touching. versionCode 18. |
 | 3.0 | Dec 2 | Renamed **Best AI Translator**. Best AI engine + voice via the new server (`server/`: PHP/MySQL API, Google sign-in, token wallet, Play purchase checks, refunds, secure admin panel). Account card (balance, Buy tokens, Restore purchases, Sign out, Delete account), Play Billing 9.1, How-to-use pages after the guide (📖 How to use), ⚑ report on cards (Live: long-press a line twice), admin on/off switches for engines, targetSdk 36. Request: "app name Best AI Translator. when installed add directions how to use it. build me a admin side … google play … first 50,000 tokens are free … 10x more than i pay on open ai. make it secure". He chose PHP+MySQL hosting, Google sign-in, weighted tokens (always 10×); skipped the question on which engines to keep → all kept, switchable in the admin panel. |
+| 3.1 | Dec 4 | 3.0 restored with the 2.13 Live fixes (he asked to install Best AI Translator). Server unchanged. |
 
 The user's requests, in order (verbatim, for flavour): "Make 1 that use open ai api for speaking" ·
 "how to make the app" · "The stranslation is so poor. Can you make it remember the past words. Then the

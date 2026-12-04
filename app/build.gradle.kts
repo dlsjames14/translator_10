@@ -10,9 +10,9 @@ android {
     defaultConfig {
         applicationId = "app.screentranslator"
         minSdk = 31          // Android 12+, required by the on-device AI library
-        targetSdk = 35
-        versionCode = 18          // (17 was the 3.0 test build: 18 installs over it too)
-        versionName = "2.13"
+        targetSdk = 36          // Google Play requires 36 for new apps and updates (since 31 Aug 2026)
+        versionCode = 19          // (2.13 was 18)
+        versionName = "3.1"
         ndk {
             abiFilters += "arm64-v8a"   // all Android 12+ phones; keeps the APK small
         }
@@ -55,4 +55,6 @@ dependencies {
     implementation("com.google.mlkit:text-recognition-korean:16.0.1")
     // Live connection to OpenAI's voice (ChatGPT voice option under Read aloud).
     implementation("com.squareup.okhttp3:okhttp:4.12.0")
+    // Buying token packs with Google Play.
+    implementation("com.android.billingclient:billing:9.1.0")
 }

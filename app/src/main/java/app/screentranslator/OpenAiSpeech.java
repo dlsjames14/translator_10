@@ -117,6 +117,13 @@ final class OpenAiSpeech {
 
     /** Reads one piece of text aloud, handing over its audio as it arrives. Blocks until done. */
     static void stream(String text, Speaker.Options options, AiVoice.ChunkHandler handler) throws TranslateException {
+        if (options.bestAi) {
+            streamServer(text, options, chunk -> {
+                lastModel = "Best AI";
+                handler.onChunk(chunk);
+            });
+            return;
+        }
         if (options.openAiKey.isEmpty()) {
             throw new TranslateException("No OpenAI key.", true);
         }
@@ -297,6 +304,160 @@ final class OpenAiSpeech {
                 } finally {
                     response.close();
                 }
+            }
+        });
+    }
+
+    // ----------------------------------------------------------------------------------------
+    // Best AI: the same voices through the Best AI server, paid with tokens. The server picks the
+    // model (the speech model, or the realtime one after OpenAI shuts the speech model down) and
+    // streams the raw audio back as it's made.
+
+    private static long lastServerWarmAt;   // guarded by POOL
+
+    private static void streamServer(String text, Speaker.Options options, AiVoice.ChunkHandler handler)
+            throws TranslateException {
+        if (options.accountToken.isEmpty() || options.serverUrl.isEmpty()) {
+            throw new TranslateException("Sign in to Best AI in the app to use this voice.", true);
+        }
+        String body;
+        try {
+            body = new JSONObject()
+                    .put("text", text)
+                    .put("voice", options.openAiVoiceName)
+                    .put("style", options.style())
+                    .toString();
+        } catch (JSONException e) {
+            throw new TranslateException("Couldn't prepare the voice request.", false);
+        }
+        Request request;
+        try {
+            request = new Request.Builder()
+                    .url(options.serverUrl + "/api.php?a=speech")
+                    .header("Authorization", "Bearer " + options.accountToken)
+                    .header("X-App-Token", options.accountToken)
+                    .header("X-App-Version", options.appVersion)
+                    .post(RequestBody.create(body, JSON))
+                    .build();
+        } catch (IllegalArgumentException e) {
+            throw new TranslateException("The Best AI server address isn't valid.", true);
+        }
+        Call call = HTTP.newCall(request);
+        boolean finished = false;
+        try (Response response = call.execute()) {
+            if (!response.isSuccessful()) {
+                finished = true;
+                throw serverError(response.code(), bodyOf(response));
+            }
+            ResponseBody responseBody = response.body();
+            if (responseBody == null) {
+                throw new TranslateException("The Best AI voice didn't send any audio.", false);
+            }
+            InputStream in = responseBody.byteStream();
+            byte[] buffer = new byte[4800];   // 0.1 s of audio
+            byte[] carry = null;              // half a sample left over from the last read
+            boolean gotAudio = false;
+            int count;
+            while ((count = in.read(buffer)) > 0) {
+                byte[] data = java.util.Arrays.copyOf(buffer, count);
+                if (carry != null) {
+                    byte[] joined = new byte[carry.length + data.length];
+                    System.arraycopy(carry, 0, joined, 0, carry.length);
+                    System.arraycopy(data, 0, joined, carry.length, data.length);
+                    data = joined;
+                    carry = null;
+                }
+                if (data.length % 2 == 1) {
+                    carry = new byte[]{data[data.length - 1]};
+                    data = java.util.Arrays.copyOf(data, data.length - 1);
+                }
+                if (data.length > 0) {
+                    gotAudio = true;
+                    handler.onChunk(new AiVoice.Chunk(data, SAMPLE_RATE));
+                }
+            }
+            finished = true;
+            if (!gotAudio) {
+                throw new TranslateException("The Best AI voice didn't send any audio.", false);
+            }
+        } catch (UnknownHostException e) {
+            throw new TranslateException("No internet connection.", false);
+        } catch (SocketTimeoutException e) {
+            throw new TranslateException("The Best AI voice didn't answer.", false);
+        } catch (java.io.InterruptedIOException e) {
+            Thread.currentThread().interrupt();
+            throw new TranslateException("Stopped.", false);   // no longer needed
+        } catch (IOException e) {
+            if (Thread.currentThread().isInterrupted()) {
+                throw new TranslateException("Stopped.", false);
+            }
+            throw new TranslateException("Network problem: " + e.getMessage(), false);
+        } finally {
+            if (!finished) {
+                call.cancel();   // stopped part way: the server stops making audio too
+            }
+        }
+    }
+
+    /** The server's error answer, worded for the user (out of tokens and signed out can't be retried). */
+    static TranslateException serverError(int code, String body) {
+        String message = "";
+        long retryAfter = 0;
+        try {
+            JSONObject error = new JSONObject(body).getJSONObject("error");
+            message = error.optString("message", "");
+            retryAfter = error.optLong("retry_after", 0) * 1000L;
+        } catch (JSONException ignored) {
+            // Not the server's JSON.
+        }
+        switch (code) {
+            case 401:
+                return new TranslateException("Your Best AI sign-in ended. Sign in again in the app.", true);
+            case 402:
+                // Out of tokens: the phone voice reads for now; tried again after a while (tokens may be bought).
+                return new TranslateException(message.isEmpty() ? "No tokens left." : message, false, 120_000);
+            case 403:
+            case 426:
+                return new TranslateException(message.isEmpty() ? "Best AI refused the voice request." : message, true);
+            case 429:
+            case 503:
+                return new TranslateException(message.isEmpty() ? "Best AI is busy." : message, false,
+                        Math.max(30_000, Math.min(retryAfter, 3_600_000)));
+            default:
+                return new TranslateException(message.isEmpty() ? "The Best AI voice had a problem (" + code + ")."
+                        : message, false);
+        }
+    }
+
+    /** Opens the connection to the Best AI server ahead of time, so the next reading starts sooner. */
+    static void warmServer(Speaker.Options options) {
+        if (options.serverUrl.isEmpty()) {
+            return;
+        }
+        long now = now();
+        synchronized (POOL) {
+            if (now - lastServerWarmAt < FAST_WARM_EVERY_MS) {
+                return;
+            }
+            lastServerWarmAt = now;
+        }
+        Request request;
+        try {
+            request = new Request.Builder().url(options.serverUrl + "/api.php?a=config").get().build();
+        } catch (IllegalArgumentException e) {
+            return;
+        }
+        HTTP.newCall(request).enqueue(new Callback() {
+            @Override
+            public void onFailure(Call call, IOException e) {
+                synchronized (POOL) {
+                    lastServerWarmAt = 0;
+                }
+            }
+
+            @Override
+            public void onResponse(Call call, Response response) {
+                response.close();
             }
         });
     }

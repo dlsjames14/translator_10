@@ -1,0 +1,19 @@
+# Best AI Translator — public folder (Apache / LiteSpeed shared hosting)
+Options -Indexes
+DirectoryIndex index.php
+
+<IfModule mod_rewrite.c>
+  RewriteEngine On
+  # Always use https
+  RewriteCond %{HTTPS} !=on
+  RewriteCond %{HTTP:X-Forwarded-Proto} !=https
+  RewriteRule ^ https://%{HTTP_HOST}%{REQUEST_URI} [L,R=301]
+  # Pass the app's sign-in token to PHP (some hosts drop the Authorization header)
+  RewriteCond %{HTTP:Authorization} .
+  RewriteRule .* - [E=HTTP_AUTHORIZATION:%{HTTP:Authorization}]
+</IfModule>
+
+# Nothing but the pages themselves
+<FilesMatch "\.(sql|md|json|log|ini|sh|bak|old)$">
+  Require all denied
+</FilesMatch>

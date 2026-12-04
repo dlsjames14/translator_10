@@ -9,15 +9,15 @@ Rules that matter most:
   and deliver a ready-to-install APK, not instructions.
 - Workflow per change: edit → compile-check with the test kit (`run-tests.sh`) → bump `versionCode` /
   `versionName` in `app/build.gradle.kts` → commit → push to branch **`version-2.7`** (never `main`) →
-  GitHub Actions builds and publishes release tag `apk` (asset `ScreenTranslator.apk` for 2.x) → download,
-  verify, send `ScreenTranslator-<version>.apk` to the user. Server changes: run `tests/server/run.sh`, send him the
+  GitHub Actions builds and publishes release tag `apk` (asset `BestAiTranslator.apk`) → download,
+  verify, send `BestAiTranslator-<version>.apk` to the user. Server changes: run `tests/server/run.sh`, send him the
   changed files / a zip of `server/` (he uploads them to his hosting himself).
 - Local Gradle builds don't work in the cloud sandbox (Google Maven is blocked): build via Actions.
 - Never change `app/debug.keystore` (updates must keep the same signature).
 - API keys stay on the phone only; never in code, commits or logs. Never send the user's personal
   email to any external service without his explicit approval.
 - Claude can't test on a phone: say what was checked and what he should try.
-- **3.0 is parked** (his request, 3 Dec: "update this first before going to 3.0"). The branch is back on
-  the 2.x app (2.13+); all 3.0 work (Best AI, server/, admin panel, Play Billing) is commit `1fab2d4` —
-  restore it with `git checkout 1fab2d4 -- .` (then re-apply 2.13+ fixes) when he asks for 3.0 again.
-  2.x versionCodes start at 18 (3.0 was 17). Test kit works for both (step 4 only for 3.0).
+- **3.0 is back (3.1, 4 Dec):** he asked to "install best ai translator now". The tree is 3.0 (`1fab2d4`) +
+  the 2.13 Live fixes. App asset is `BestAiTranslator.apk` again; send `BestAiTranslator-<version>.apk`.
+  `Account.SERVER_URL` is still empty until he gives his server address (testing copies: Help & tips →
+  Server address). versionCodes: 3.0 = 17, 2.13 = 18, 3.1 = 19.
