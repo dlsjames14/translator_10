@@ -19,5 +19,6 @@ Rules that matter most:
 - Claude can't test on a phone: say what was checked and what he should try.
 - **3.0 is back (3.1, 4 Dec):** he asked to "install best ai translator now". The tree is 3.0 (`1fab2d4`) +
   the 2.13 Live fixes. App asset is `BestAiTranslator.apk` again; send `BestAiTranslator-<version>.apk`.
-  `Account.SERVER_URL` is still empty until he gives his server address (testing copies: Help & tips →
-  Server address). versionCodes: 3.0 = 17, 2.13 = 18, 3.1 = 19.
+  Server: `https://translator.cstoneonline.com` (his cPanel shared hosting, LiteSpeed, many other sites on the
+  same account; domain on Cloudflare, DNS only). Built into `Account.SERVER_URL` since 3.2.
+  versionCodes: 3.0 = 17, 2.13 = 18, 3.1 = 19, 3.2 = 20.

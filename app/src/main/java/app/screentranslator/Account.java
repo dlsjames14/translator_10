@@ -36,7 +36,7 @@ final class Account {
      * The Best AI server: the web address of the server's "public" folder, without a slash at the
      * end. Testing builds can use another one (Help & tips → Server address).
      */
-    static final String SERVER_URL = "";
+    static final String SERVER_URL = "https://translator.cstoneonline.com";
 
     private static final SecureRandom RANDOM = new SecureRandom();
 

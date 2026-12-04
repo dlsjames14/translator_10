@@ -11,8 +11,8 @@ android {
         applicationId = "app.screentranslator"
         minSdk = 31          // Android 12+, required by the on-device AI library
         targetSdk = 36          // Google Play requires 36 for new apps and updates (since 31 Aug 2026)
-        versionCode = 19          // (2.13 was 18)
-        versionName = "3.1"
+        versionCode = 20
+        versionName = "3.2"
         ndk {
             abiFilters += "arm64-v8a"   // all Android 12+ phones; keeps the APK small
         }
